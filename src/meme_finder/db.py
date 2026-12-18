@@ -1,0 +1,140 @@
+"""Estado en SQLite: memes vistos, sus descripciones, envíos y votos."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS memes (
+    id            INTEGER PRIMARY KEY,
+    source        TEXT NOT NULL,
+    post_id       TEXT NOT NULL UNIQUE,
+    url           TEXT NOT NULL,
+    permalink     TEXT,
+    title         TEXT,
+    score         INTEGER DEFAULT 0,
+    created_utc   REAL,
+    fetched_at    REAL,
+    pop           REAL,           -- popularidad normalizada 0..1 dentro de su fuente
+    local_path    TEXT,
+    phash         TEXT,
+    status        TEXT NOT NULL DEFAULT 'new',
+        -- new → described → ready → sent ; o dup / rejected / error
+    desc_local    TEXT,
+    desc_claude   TEXT,
+    lang          TEXT,
+    topics        TEXT,           -- JSON: lista de temas
+    humor         TEXT,
+    template      TEXT,
+    embedding     BLOB,
+    sent_at       REAL,
+    tg_message_id INTEGER,
+    explore       INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS memes_status ON memes(status);
+CREATE INDEX IF NOT EXISTS memes_url ON memes(url);
+
+CREATE TABLE IF NOT EXISTS votes (
+    meme_id INTEGER PRIMARY KEY REFERENCES memes(id),
+    vote    INTEGER NOT NULL,   -- -1 👎, 1 👍, 2 🤣
+    at      REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS source_stats (
+    source       TEXT PRIMARY KEY,
+    posts_per_day REAL,
+    checked_at   REAL
+);
+"""
+
+VOTE_VALUES = {"down": -1, "up": 1, "lol": 2}
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def to_blob(vec: np.ndarray | list[float] | None) -> bytes | None:
+    if vec is None:
+        return None
+    return np.asarray(vec, dtype=np.float32).tobytes()
+
+
+def from_blob(blob: bytes | None) -> np.ndarray | None:
+    if blob is None:
+        return None
+    return np.frombuffer(blob, dtype=np.float32)
+
+
+def known(conn: sqlite3.Connection, post_id: str, url: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM memes WHERE post_id = ? OR url = ? LIMIT 1", (post_id, url)
+    ).fetchone()
+    return row is not None
+
+
+def insert_post(conn: sqlite3.Connection, post: dict) -> int | None:
+    if known(conn, post["post_id"], post["url"]):
+        return None
+    cur = conn.execute(
+        """INSERT INTO memes (source, post_id, url, permalink, title, score,
+                              created_utc, fetched_at, pop, local_path)
+           VALUES (:source, :post_id, :url, :permalink, :title, :score,
+                   :created_utc, :fetched_at, :pop, :local_path)""",
+        {"local_path": None, **post, "fetched_at": time.time()},
+    )
+    return cur.lastrowid
+
+
+def update(conn: sqlite3.Connection, meme_id: int, **fields) -> None:
+    if "topics" in fields and not isinstance(fields["topics"], (str, type(None))):
+        fields["topics"] = json.dumps(fields["topics"], ensure_ascii=False)
+    if "embedding" in fields and not isinstance(fields["embedding"], (bytes, type(None))):
+        fields["embedding"] = to_blob(fields["embedding"])
+    cols = ", ".join(f"{k} = ?" for k in fields)
+    conn.execute(f"UPDATE memes SET {cols} WHERE id = ?", (*fields.values(), meme_id))
+
+
+def start_of_today() -> float:
+    now = datetime.now()
+    return now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def sent_today(conn: sqlite3.Connection) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM memes WHERE status = 'sent' AND sent_at >= ?",
+        (start_of_today(),),
+    ).fetchone()[0]
+
+
+def record_vote(conn: sqlite3.Connection, meme_id: int, vote: int) -> None:
+    conn.execute(
+        """INSERT INTO votes (meme_id, vote, at) VALUES (?, ?, ?)
+           ON CONFLICT(meme_id) DO UPDATE SET vote = excluded.vote, at = excluded.at""",
+        (meme_id, vote, time.time()),
+    )
+    conn.commit()
+
+
+def voted_memes(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(
+        """SELECT m.*, v.vote FROM votes v JOIN memes m ON m.id = v.meme_id"""
+    ).fetchall()
+
+
+def topics_of(row: sqlite3.Row) -> list[str]:
+    try:
+        return json.loads(row["topics"] or "[]")
+    except json.JSONDecodeError:
+        return []

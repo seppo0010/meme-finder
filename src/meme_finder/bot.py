@@ -1,0 +1,127 @@
+"""Bot de Telegram siempre corriendo: registra votos y responde /stats y /mas."""
+
+from __future__ import annotations
+
+import logging
+import random
+import time
+from collections import defaultdict
+
+from telegram import Update
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+)
+
+from . import db, pipeline
+from .config import Settings
+from .telegram_send import keyboard, send_meme
+
+log = logging.getLogger(__name__)
+VOTE_EMOJI = {-1: "👎", 1: "👍", 2: "🤣"}
+
+
+def _allowed(s: Settings, update: Update) -> bool:
+    return s.telegram_chat_id is not None and update.effective_chat.id == s.telegram_chat_id
+
+
+def build(s: Settings) -> Application:
+    if not s.telegram_token:
+        raise SystemExit("Falta TELEGRAM_TOKEN en .env (creá el bot con @BotFather).")
+    conn = db.connect(s.db_path)
+    app = Application.builder().token(s.telegram_token).build()
+
+    async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        chat_id = update.effective_chat.id
+        if s.telegram_chat_id is None:
+            await update.message.reply_text(
+                f"Tu chat id es {chat_id}. Ponelo en .env como TELEGRAM_CHAT_ID y reiniciá el bot."
+            )
+        elif _allowed(s, update):
+            await update.message.reply_text(
+                f"Hola. Te mando hasta {s.daily_cap} memes por día en tandas de {s.batch_size}.\n"
+                "Votá con 👎 👍 🤣. /stats para ver qué aprendí, /mas para uno extra si queda cupo."
+            )
+
+    async def on_vote(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        q = update.callback_query
+        if not _allowed(s, update):
+            await q.answer()
+            return
+        try:
+            _, meme_id, key = q.data.split(":")
+            meme_id, value = int(meme_id), db.VOTE_VALUES[key]
+        except (ValueError, KeyError):
+            await q.answer("Voto inválido")
+            return
+        db.record_vote(conn, meme_id, value)
+        await q.answer(f"Anotado {VOTE_EMOJI[value]}")
+        try:
+            await q.edit_message_reply_markup(keyboard(meme_id, selected=key))
+        except Exception:  # el teclado ya estaba igual
+            pass
+
+    async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if _allowed(s, update):
+            await update.message.reply_text(stats_text(s, conn))
+
+    async def mas(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not _allowed(s, update):
+            return
+        if pipeline.remaining_today(s, conn) == 0:
+            await update.message.reply_text(f"Ya van {s.daily_cap} hoy. Mañana más.")
+            return
+        rows = pipeline.choose(s, conn, 1, 0, random.Random())
+        if not rows:
+            await update.message.reply_text("No tengo candidatos listos; esperá a la próxima tanda.")
+            return
+        row = rows[0]
+        msg_id = await send_meme(ctx.bot, s.telegram_chat_id, row)
+        db.update(conn, row["id"], status="sent", sent_at=time.time(), tg_message_id=msg_id)
+        conn.commit()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("stats", stats))
+    app.add_handler(CommandHandler("mas", mas))
+    app.add_handler(CallbackQueryHandler(on_vote, pattern=r"^v:"))
+    return app
+
+
+def stats_text(s: Settings, conn) -> str:
+    voted = db.voted_memes(conn)
+    if not voted:
+        return "Todavía no votaste nada."
+    counts = defaultdict(int)
+    by_topic: dict[str, list[int]] = defaultdict(list)
+    by_source: dict[str, list[int]] = defaultdict(list)
+    by_lang: dict[str, list[int]] = defaultdict(list)
+    for r in voted:
+        counts[r["vote"]] += 1
+        by_source[r["source"]].append(r["vote"])
+        by_lang[r["lang"] or "?"].append(r["vote"])
+        for t in db.topics_of(r):
+            by_topic[t].append(r["vote"])
+
+    def top(d: dict[str, list[int]], n: int, best: bool, min_n: int = 2) -> str:
+        items = [(k, sum(v) / len(v), len(v)) for k, v in d.items() if len(v) >= min_n]
+        items.sort(key=lambda x: x[1], reverse=best)
+        return "\n".join(f"  {k}: {avg:+.1f} ({c})" for k, avg, c in items[:n]) or "  (pocos datos)"
+
+    warm = len(voted) >= s.cold_start_votes
+    lines = [
+        f"Votos: {len(voted)}  🤣 {counts[2]}  👍 {counts[1]}  👎 {counts[-1]}",
+        f"Enviados hoy: {db.sent_today(conn)}/{s.daily_cap}",
+        "Modo: " + ("aprendiendo de tus votos" if warm else f"arranque en frío (faltan {s.cold_start_votes - len(voted)} votos)"),
+        "",
+        "Temas que más te gustan:", top(by_topic, 6, True),
+        "Temas que menos:", top(by_topic, 4, False),
+        "Fuentes:", top(by_source, 12, True, 1),
+        "Idioma:", top(by_lang, 4, True, 1),
+    ]
+    return "\n".join(lines)
+
+
+def run(s: Settings) -> None:
+    build(s).run_polling(allowed_updates=["message", "callback_query"])

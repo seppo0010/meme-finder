@@ -1,0 +1,57 @@
+# Fuentes y ajustes de meme-finder. Los secretos van en .env.
+
+[general]
+posts_per_source = 40
+
+# Lemmy: API pública, sin credenciales. Comunidades como nombre@instancia.
+[lemmy]
+instance = "https://lemmy.world"
+communities = [
+  # Inglés
+  "memes@lemmy.ml", "memes@lemmy.world", "memes@sopuli.xyz",
+  "lemmyshitpost@lemmy.world", "microblogmemes@lemmy.world",
+  "programmer_humor@programming.dev", "linuxmemes@lemmy.world",
+  "science_memes@mander.xyz",
+  # Español (poca actividad)
+  "humor@eslemmy.es",
+]
+
+# Mastodon: hashtags con imágenes, sin credenciales.
+[mastodon]
+instance = "https://mastodon.social"
+hashtags = ["chiste", "humorgrafico", "momazos", "meme", "memes", "humor"]
+languages = ["es", "en"]
+max_age_days = 3
+
+# Canales públicos de Telegram (fuente principal en español). Necesita TG_API_ID/TG_API_HASH
+# en .env y `meme-finder tg-login`. Buscá canales con `meme-finder tg-search memes`.
+[telegram]
+channels = [
+  "memesltn", "memesyotros", "momosentuidioma", "MomazosChingones", "Momosymemes",
+  "HumorNegrito", "ChistesyMasChistes", "chistesmalosyhumornegro", "momoweno",
+]
+max_age_days = 2
+
+# Reddit: sólo se usa si hay REDDIT_CLIENT_ID y REDDIT_CLIENT_SECRET en .env.
+[reddit]
+subreddits = [
+  "memes", "dankmemes", "me_irl", "wholesomememes", "ProgrammerHumor",
+  "dankgentina", "ForwardsDeMama", "MAAU", "yo_elvr", "memesenespanol",
+  "MeMexico", "Asi_va_Espana",
+]
+
+[envio]
+daily_cap = 12
+batch_size = 4
+explore_per_batch = 1
+
+[clasificacion]
+vision_model = "gemma3:4b"
+embed_model = "nomic-embed-text"
+candidates_per_batch = 15  # ~45 s cada uno con gemma3:4b en una GPU de 3 GB
+finalists_per_batch = 7
+use_claude = true
+claude_model = "sonnet"
+
+[ranking]
+cold_start_votes = 15

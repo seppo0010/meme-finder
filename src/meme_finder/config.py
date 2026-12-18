@@ -1,0 +1,105 @@
+"""Configuración: secretos en .env, fuentes y ajustes en sources.toml."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(os.environ.get("MEME_FINDER_HOME", Path.cwd()))
+
+
+@dataclass
+class Settings:
+    # Secretos (.env)
+    telegram_token: str = ""
+    telegram_chat_id: int | None = None
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
+    reddit_user_agent: str = "meme-finder/0.1"
+    tg_api_id: int = 0  # API de usuario de Telegram, para leer canales
+    tg_api_hash: str = ""
+
+    # Fuentes
+    user_agent: str = "meme-finder/0.1 (lector personal de memes)"
+    posts_per_source: int = 40
+    lemmy_instance: str = "https://lemmy.world"
+    lemmy_communities: list[str] = field(default_factory=list)
+    mastodon_instance: str = "https://mastodon.social"
+    mastodon_hashtags: list[str] = field(default_factory=list)
+    mastodon_languages: list[str] = field(default_factory=lambda: ["es", "en"])
+    mastodon_max_age_days: float = 3.0
+    telegram_channels: list[str] = field(default_factory=list)
+    telegram_max_age_days: float = 2.0
+    subreddits: list[str] = field(default_factory=list)  # sólo si hay app de Reddit
+
+    # Envío
+    daily_cap: int = 12
+    batch_size: int = 4
+    explore_per_batch: int = 1
+
+    # Clasificación
+    ollama_url: str = "http://localhost:11434"
+    vision_model: str = "gemma3:4b"
+    embed_model: str = "nomic-embed-text"
+    candidates_per_batch: int = 25  # cuántos describe el modelo local por tanda
+    finalists_per_batch: int = 7  # cuántos pasan por claude -p (≈20 por día)
+    use_claude: bool = True
+    claude_model: str = "sonnet"
+
+    # Ranking
+    cold_start_votes: int = 15
+
+    # Rutas
+    root: Path = ROOT
+
+    @property
+    def db_path(self) -> Path:
+        return self.root / "data" / "memes.db"
+
+    @property
+    def images_dir(self) -> Path:
+        return self.root / "data" / "images"
+
+    @property
+    def session_path(self) -> Path:
+        return self.root / "data" / "telegram.session"
+
+
+def load(root: Path | None = None) -> Settings:
+    root = root or ROOT
+    load_dotenv(root / ".env")
+    s = Settings(root=root)
+    s.telegram_token = os.environ.get("TELEGRAM_TOKEN", "")
+    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    s.telegram_chat_id = int(chat) if chat else None
+    s.reddit_client_id = os.environ.get("REDDIT_CLIENT_ID", "")
+    s.reddit_client_secret = os.environ.get("REDDIT_CLIENT_SECRET", "")
+    s.reddit_user_agent = os.environ.get("REDDIT_USER_AGENT", s.reddit_user_agent)
+    api_id = os.environ.get("TG_API_ID", "").strip()
+    s.tg_api_id = int(api_id) if api_id else 0
+    s.tg_api_hash = os.environ.get("TG_API_HASH", "")
+
+    toml_path = root / "sources.toml"
+    if toml_path.exists():
+        data = tomllib.loads(toml_path.read_text())
+        for key, value in data.get("general", {}).items():
+            _set(s, key, value)
+        for prefix in ("lemmy", "mastodon", "telegram"):
+            for key, value in data.get(prefix, {}).items():
+                _set(s, f"{prefix}_{key}", value)
+        for key, value in data.get("reddit", {}).items():
+            _set(s, key, value)
+        for section in ("envio", "clasificacion", "ranking"):
+            for key, value in data.get(section, {}).items():
+                _set(s, key, value)
+    return s
+
+
+def _set(s: Settings, key: str, value) -> None:
+    if not hasattr(s, key):
+        raise SystemExit(f"sources.toml: ajuste desconocido {key!r}")
+    setattr(s, key, value)

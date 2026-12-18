@@ -1,0 +1,159 @@
+"""Fuentes de memes: Lemmy y Mastodon (APIs públicas, sin credenciales) y Reddit (opcional)."""
+
+from __future__ import annotations
+
+import html
+import logging
+import math
+import re
+import time
+from datetime import datetime
+from urllib.parse import urlparse
+
+import httpx
+
+from .config import Settings
+
+log = logging.getLogger(__name__)
+
+STATIC_TYPES = ("image/jpeg", "image/png", "image/webp")
+STATIC_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def popularity(scores: list[int]) -> list[float]:
+    """Percentil de log(score) dentro de la misma fuente, 0..1."""
+    if not scores:
+        return []
+    logs = [math.log1p(max(sc, 0)) for sc in scores]
+    order = sorted(logs)
+    n = len(order)
+    if n == 1:
+        return [1.0]
+    return [order.index(v) / (n - 1) for v in logs]
+
+
+def _with_pop(posts: list[dict]) -> list[dict]:
+    for post, pop in zip(posts, popularity([p["score"] for p in posts])):
+        post["pop"] = pop
+    return posts
+
+
+def _ts(iso: str) -> float:
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+def _client(s: Settings) -> httpx.Client:
+    return httpx.Client(headers={"User-Agent": s.user_agent}, timeout=30, follow_redirects=True)
+
+
+# ---------- Lemmy ----------
+
+def fetch_lemmy(s: Settings, community: str) -> list[dict]:
+    """Top del día de una comunidad (`nombre@instancia`), leída desde s.lemmy_instance."""
+    with _client(s) as c:
+        r = c.get(
+            f"{s.lemmy_instance}/api/v3/post/list",
+            params={"community_name": community, "sort": "TopDay", "limit": s.posts_per_source},
+        )
+        r.raise_for_status()
+    posts = []
+    for item in r.json().get("posts", []):
+        p = item["post"]
+        url = p.get("url") or ""
+        ctype = p.get("url_content_type") or ""
+        if p.get("nsfw") or p.get("removed") or p.get("deleted") or not url:
+            continue
+        if ctype not in STATIC_TYPES and not urlparse(url).path.lower().endswith(STATIC_EXTS):
+            continue
+        posts.append({
+            "source": f"lemmy:{community}",
+            "post_id": f"lemmy:{p['ap_id']}",
+            "url": url,
+            "permalink": p["ap_id"],
+            "title": p.get("name") or "",
+            "score": int(item["counts"]["score"]),
+            "created_utc": _ts(p["published"]),
+        })
+    return _with_pop(posts)
+
+
+# ---------- Mastodon ----------
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _plain(content: str) -> str:
+    text = _TAG_RE.sub(" ", content.replace("<br>", "\n").replace("</p>", "\n"))
+    return re.sub(r"[ \t]+", " ", html.unescape(text)).strip()
+
+
+def fetch_mastodon(s: Settings, hashtag: str) -> list[dict]:
+    """Posts recientes con imagen de un hashtag, en los idiomas de s.mastodon_languages."""
+    with _client(s) as c:
+        r = c.get(
+            f"{s.mastodon_instance}/api/v1/timelines/tag/{hashtag}",
+            params={"limit": 40, "only_media": "true"},
+        )
+        r.raise_for_status()
+    cutoff = time.time() - s.mastodon_max_age_days * 86400
+    posts = []
+    for st in r.json():
+        st = st.get("reblog") or st
+        lang = st.get("language")
+        if st.get("sensitive") or (lang and lang not in s.mastodon_languages):
+            continue
+        created = _ts(st["created_at"])
+        if created < cutoff:
+            continue
+        images = [m for m in st.get("media_attachments", []) if m.get("type") == "image"]
+        if not images:
+            continue
+        posts.append({
+            "source": f"mastodon:#{hashtag}",
+            "post_id": f"masto:{st['uri']}",
+            "url": images[0]["url"],
+            "permalink": st.get("url") or st["uri"],
+            "title": _plain(st.get("content", ""))[:300],
+            "score": int(st.get("favourites_count", 0)) + 2 * int(st.get("reblogs_count", 0)),
+            "created_utc": created,
+        })
+    return _with_pop(posts)
+
+
+# ---------- Reddit (opcional, necesita app) ----------
+
+def fetch_reddit(s: Settings, subreddit: str) -> list[dict]:
+    from . import reddit
+
+    return reddit.fetch_subreddit(reddit.client(s), subreddit, s.posts_per_source)
+
+
+def all_sources(s: Settings) -> list[tuple[str, callable, str]]:
+    out = [("lemmy", fetch_lemmy, c) for c in s.lemmy_communities]
+    out += [("mastodon", fetch_mastodon, h) for h in s.mastodon_hashtags]
+    if s.reddit_client_id and s.reddit_client_secret:
+        out += [("reddit", fetch_reddit, sub) for sub in s.subreddits]
+    return out
+
+
+def fetch_telegram(s: Settings) -> list[dict]:
+    from . import tg_channels
+
+    try:
+        return tg_channels.fetch_all(s)
+    except Exception as e:
+        log.warning("Error leyendo canales de Telegram: %s", e)
+        return []
+
+
+def fetch_all(s: Settings) -> list[dict]:
+    posts = []
+    for kind, fn, name in all_sources(s):
+        try:
+            got = fn(s, name)
+        except Exception as e:
+            log.warning("Error leyendo %s %s: %s", kind, name, e)
+            continue
+        log.info("%s %s: %d imágenes", kind, name, len(got))
+        posts += got
+    return posts + fetch_telegram(s)
