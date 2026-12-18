@@ -31,7 +31,15 @@ def build(s: Settings) -> Application:
     if not s.telegram_token:
         raise SystemExit("Falta TELEGRAM_TOKEN en .env (creá el bot con @BotFather).")
     conn = db.connect(s.db_path)
-    app = Application.builder().token(s.telegram_token).build()
+    async def post_init(app: Application) -> None:
+        # El menú de comandos que muestra Telegram al escribir "/".
+        await app.bot.set_my_commands([
+            ("stats", "Qué aprendí de tus votos"),
+            ("mas", "Un meme extra, si queda cupo hoy"),
+            ("start", "Ayuda"),
+        ])
+
+    app = Application.builder().token(s.telegram_token).post_init(post_init).build()
 
     async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         chat_id = update.effective_chat.id
