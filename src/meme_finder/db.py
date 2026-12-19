@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS memes (
     embedding     BLOB,
     sent_at       REAL,
     tg_message_id INTEGER,
-    explore       INTEGER DEFAULT 0
+    explore       INTEGER DEFAULT 0,
+    requested     INTEGER DEFAULT 0   -- 1 si lo pediste con /mas (no cuenta para el tope diario)
 );
 CREATE INDEX IF NOT EXISTS memes_status ON memes(status);
 CREATE INDEX IF NOT EXISTS memes_url ON memes(url);
@@ -62,6 +63,9 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(memes)")}
+    if "requested" not in cols:  # bases creadas antes de esta columna
+        conn.execute("ALTER TABLE memes ADD COLUMN requested INTEGER DEFAULT 0")
     return conn
 
 
@@ -111,9 +115,11 @@ def start_of_today() -> float:
     return now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def sent_today(conn: sqlite3.Connection) -> int:
+def sent_today(conn: sqlite3.Connection, include_requested: bool = False) -> int:
+    """Memes enviados hoy. Por defecto sólo los automáticos, que son los que cuentan para el tope."""
+    extra = "" if include_requested else " AND NOT requested"
     return conn.execute(
-        "SELECT COUNT(*) FROM memes WHERE status = 'sent' AND sent_at >= ?",
+        f"SELECT COUNT(*) FROM memes WHERE status = 'sent' AND sent_at >= ?{extra}",
         (start_of_today(),),
     ).fetchone()[0]
 

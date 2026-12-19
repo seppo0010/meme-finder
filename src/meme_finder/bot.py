@@ -21,6 +21,7 @@ from .telegram_send import keyboard, send_meme
 
 log = logging.getLogger(__name__)
 VOTE_EMOJI = {-1: "👎", 1: "👍", 2: "🤣"}
+MAS_MAX = 10  # por pedido, para no inundar el chat
 
 
 def _allowed(s: Settings, update: Update) -> bool:
@@ -35,7 +36,7 @@ def build(s: Settings) -> Application:
         # El menú de comandos que muestra Telegram al escribir "/".
         await app.bot.set_my_commands([
             ("stats", "Qué aprendí de tus votos"),
-            ("mas", "Un meme extra, si queda cupo hoy"),
+            ("mas", "Más memes ya (ej. /mas 3)"),
             ("start", "Ayuda"),
         ])
 
@@ -49,8 +50,8 @@ def build(s: Settings) -> Application:
             )
         elif _allowed(s, update):
             await update.message.reply_text(
-                f"Hola. Te mando hasta {s.daily_cap} memes por día en tandas de {s.batch_size}.\n"
-                "Votá con 👎 👍 🤣. /stats para ver qué aprendí, /mas para uno extra si queda cupo."
+                f"Hola. Te mando solo hasta {s.daily_cap} memes por día en tandas de {s.batch_size}.\n"
+                "Votá con 👎 👍 🤣. /stats para ver qué aprendí, /mas (o /mas 3) si querés más."
             )
 
     async def on_vote(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -78,17 +79,22 @@ def build(s: Settings) -> Application:
     async def mas(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not _allowed(s, update):
             return
-        if pipeline.remaining_today(s, conn) == 0:
-            await update.message.reply_text(f"Ya van {s.daily_cap} hoy. Mañana más.")
-            return
-        rows = pipeline.choose(s, conn, 1, 0, random.Random())
+        try:
+            n = int(ctx.args[0]) if ctx.args else 1
+        except ValueError:
+            n = 1
+        n = max(1, min(n, MAS_MAX))
+        rows = pipeline.choose_on_demand(s, conn, n, random.Random())
         if not rows:
-            await update.message.reply_text("No tengo candidatos listos; esperá a la próxima tanda.")
+            await update.message.reply_text("No me quedan candidatos; esperá a la próxima tanda.")
             return
-        row = rows[0]
-        msg_id = await send_meme(ctx.bot, s.telegram_chat_id, row)
-        db.update(conn, row["id"], status="sent", sent_at=time.time(), tg_message_id=msg_id)
-        conn.commit()
+        for row in rows:
+            msg_id = await send_meme(ctx.bot, s.telegram_chat_id, row)
+            db.update(conn, row["id"], status="sent", sent_at=time.time(),
+                      tg_message_id=msg_id, requested=1)
+            conn.commit()
+        if len(rows) < n:
+            await update.message.reply_text(f"Sólo tenía {len(rows)}; esperá a la próxima tanda para más.")
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("stats", stats))
@@ -120,7 +126,8 @@ def stats_text(s: Settings, conn) -> str:
     warm = len(voted) >= s.cold_start_votes
     lines = [
         f"Votos: {len(voted)}  🤣 {counts[2]}  👍 {counts[1]}  👎 {counts[-1]}",
-        f"Enviados hoy: {db.sent_today(conn)}/{s.daily_cap}",
+        f"Enviados hoy: {db.sent_today(conn)}/{s.daily_cap} automáticos"
+        f" + {db.sent_today(conn, include_requested=True) - db.sent_today(conn)} pedidos",
         "Modo: " + ("aprendiendo de tus votos" if warm else f"arranque en frío (faltan {s.cold_start_votes - len(voted)} votos)"),
         "",
         "Temas que más te gustan:", top(by_topic, 6, True),

@@ -64,5 +64,14 @@ def test_batch_flow(tmp_path, monkeypatch):
     conn.commit()
     assert pipeline.remaining_today(s, conn) == 8
 
+    # Lo pedido con /mas no cuenta para el tope, y si no hay listos usa los descriptos.
+    extra = pipeline.choose_on_demand(s, conn, 5, rng)
+    assert len(extra) == 5
+    for r in extra:
+        db.update(conn, r["id"], status="sent", sent_at=time.time(), requested=1)
+    conn.commit()
+    assert pipeline.remaining_today(s, conn) == 8
+    assert db.sent_today(conn, include_requested=True) == 9
+
     db.record_vote(conn, rows[0]["id"], 2)
     assert len(db.voted_memes(conn)) == 1

@@ -15,9 +15,9 @@ Cada tanda (`meme-finder run`):
 3. `gemma3:4b` (ollama) describe cada imagen: texto, chiste, idioma, temas, tipo de humor, plantilla. Con eso se calcula un embedding (`nomic-embed-text`).
 4. Rankea con lo que votaste: vecinos parecidos que te gustaron, preferencia por fuente y popularidad. Con menos de 15 votos usa sólo la popularidad.
 5. Los 7 mejores (uno elegido para explorar) pasan por `claude -p`, que los describe mejor.
-6. Manda 4 por Telegram: 3 por puntaje y 1 de exploración (🎲) con temas que todavía no votaste. Nunca pasa de 12 por día.
+6. Manda 4 por Telegram: 3 por puntaje y 1 de exploración (🎲) con temas que todavía no votaste. Las tandas automáticas no pasan de 12 por día; con `/mas` (o `/mas 3`) pedís más cuando quieras, sin tope.
 
-El bot (`meme-finder bot`) queda corriendo y guarda los votos. Comandos: `/stats` muestra lo aprendido y `/mas` manda uno extra si queda cupo en el día.
+El bot (`meme-finder bot`) queda corriendo y guarda los votos. Comandos: `/stats` muestra lo aprendido y `/mas` manda uno más ya (`/mas 3`, hasta 10 por pedido); lo que pedís no cuenta para el tope de las tandas automáticas.
 
 ## Puesta en marcha
 

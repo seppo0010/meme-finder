@@ -135,9 +135,12 @@ def refine_finalists(s: Settings, conn: sqlite3.Connection, model: rank.Model, r
 
 # ---------- selección y envío ----------
 
-def choose(s: Settings, conn: sqlite3.Connection, n: int, n_explore: int, rng: random.Random) -> list[sqlite3.Row]:
+def choose(
+    s: Settings, conn: sqlite3.Connection, n: int, n_explore: int, rng: random.Random,
+    statuses: tuple[str, ...] = ("ready",),
+) -> list[sqlite3.Row]:
     model = load_model(conn)
-    rows = {r["id"]: r for r in _candidates(conn, ("ready",))}
+    rows = {r["id"]: r for r in _candidates(conn, statuses)}
     ranked = rank.score([_item(r) for r in rows.values()], model, s.cold_start_votes)
     # Los marcados para explorar sólo entran por el cupo de exploración.
     explore_ids = {i for i, r in rows.items() if r["explore"]}
@@ -176,7 +179,16 @@ async def send(s: Settings, conn: sqlite3.Connection, rows: list[sqlite3.Row]) -
 
 
 def remaining_today(s: Settings, conn: sqlite3.Connection) -> int:
+    """Cupo que queda hoy para las tandas automáticas (lo pedido con /mas no cuenta)."""
     return max(0, s.daily_cap - db.sent_today(conn))
+
+
+def choose_on_demand(s: Settings, conn: sqlite3.Connection, n: int, rng: random.Random) -> list[sqlite3.Row]:
+    """Para /mas: primero los listos; si no alcanzan, completa con los descriptos localmente."""
+    rows = choose(s, conn, n, 0, rng)
+    if len(rows) < n:
+        rows += choose(s, conn, n - len(rows), 0, rng, statuses=("described",))
+    return rows
 
 
 def run_batch(s: Settings, dry_run: bool = False, skip_fetch: bool = False) -> list[sqlite3.Row]:
