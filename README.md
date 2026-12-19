@@ -1,6 +1,6 @@
 # meme-finder
 
-Busca memes nuevos en Lemmy, Mastodon y canales de Telegram (en español e inglés), te los manda por Telegram en tres tandas de 4 por día y aprende de tus votos (👎 👍 🤣) para mandarte más de los que te gustan.
+Busca memes nuevos en Lemmy, Mastodon, Imgur y canales de Telegram (en español e inglés), te los manda por Telegram en tres tandas de 4 por día y aprende de tus votos (👎 👍 🤣) para mandarte más de los que te gustan.
 
 ## Cómo funciona
 
@@ -9,6 +9,7 @@ Cada tanda (`meme-finder run`):
 1. Lee las fuentes de `sources.toml`, sólo imágenes estáticas y sin NSFW:
    - Lemmy: el top del día de cada comunidad, por la API pública.
    - Mastodon: posts recientes de hashtags, por la API pública.
+   - Imgur: el top del día de tags de la galería, si hay `IMGUR_CLIENT_ID` en `.env` (sin animados ni álbumes de varias imágenes).
    - Telegram: canales públicos, leídos con tu cuenta. Es la fuente principal en español.
    - Reddit: sólo si hay credenciales en `.env`. Hoy Reddit no deja crear apps.
 2. Descarga los mejores candidatos y descarta reposts por hash perceptual.
@@ -22,7 +23,7 @@ El bot (`meme-finder bot`) queda corriendo y guarda los votos. Comandos: `/stats
 ## Puesta en marcha
 
 1. Creá un bot con @BotFather y pedí la API de usuario en https://my.telegram.org ("API development tools").
-2. `cp .env.example .env` y completá el token del bot, `TG_API_ID` y `TG_API_HASH`.
+2. `cp .env.example .env` y completá el token del bot, `TG_API_ID` y `TG_API_HASH`. Para Imgur, registrá una app en https://api.imgur.com/oauth2/addclient y poné su `IMGUR_CLIENT_ID`.
 3. `uv run meme-finder bot`, mandale `/start` al bot y poné el chat id que te responde en `.env`.
 4. `uv run meme-finder tg-login --phone +549...` y después `--code CÓDIGO` (y `--password` si tenés verificación en dos pasos) inician sesión con tu cuenta.
 5. `uv run meme-finder tg-search memes humor` busca canales; agregá los que te sirvan en `[telegram] channels` de `sources.toml`.

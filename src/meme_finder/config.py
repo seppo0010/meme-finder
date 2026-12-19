@@ -22,6 +22,7 @@ class Settings:
     reddit_user_agent: str = "meme-finder/0.1"
     tg_api_id: int = 0  # API de usuario de Telegram, para leer canales
     tg_api_hash: str = ""
+    imgur_client_id: str = ""
 
     # Fuentes
     user_agent: str = "meme-finder/0.1 (lector personal de memes)"
@@ -34,6 +35,8 @@ class Settings:
     mastodon_max_age_days: float = 3.0
     telegram_channels: list[str] = field(default_factory=list)
     telegram_max_age_days: float = 2.0
+    imgur_tags: list[str] = field(default_factory=list)  # sólo si hay IMGUR_CLIENT_ID
+    imgur_window: str = "day"  # day | week | month | year | all
     subreddits: list[str] = field(default_factory=list)  # sólo si hay app de Reddit
 
     # Envío
@@ -82,13 +85,14 @@ def load(root: Path | None = None) -> Settings:
     api_id = os.environ.get("TG_API_ID", "").strip()
     s.tg_api_id = int(api_id) if api_id else 0
     s.tg_api_hash = os.environ.get("TG_API_HASH", "")
+    s.imgur_client_id = os.environ.get("IMGUR_CLIENT_ID", "")
 
     toml_path = root / "sources.toml"
     if toml_path.exists():
         data = tomllib.loads(toml_path.read_text())
         for key, value in data.get("general", {}).items():
             _set(s, key, value)
-        for prefix in ("lemmy", "mastodon", "telegram"):
+        for prefix in ("lemmy", "mastodon", "telegram", "imgur"):
             for key, value in data.get(prefix, {}).items():
                 _set(s, f"{prefix}_{key}", value)
         for key, value in data.get("reddit", {}).items():

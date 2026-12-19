@@ -1,4 +1,4 @@
-"""Fuentes de memes: Lemmy y Mastodon (APIs públicas, sin credenciales) y Reddit (opcional)."""
+"""Fuentes de memes: Lemmy y Mastodon (APIs públicas, sin credenciales), Imgur y Reddit (opcionales)."""
 
 from __future__ import annotations
 
@@ -120,6 +120,54 @@ def fetch_mastodon(s: Settings, hashtag: str) -> list[dict]:
     return _with_pop(posts)
 
 
+# ---------- Imgur (necesita Client-ID de una app) ----------
+
+def _imgur_image(item: dict) -> dict | None:
+    """La única imagen estática de un post de Imgur; None si es animado, video o tiene varias."""
+    if item.get("is_album"):
+        imgs = item.get("images") or []
+        if len(imgs) != 1 or item.get("images_count", 1) != 1:
+            return None
+        img = imgs[0]
+    else:
+        img = item
+    if img.get("animated") or img.get("nsfw") or img.get("type") not in STATIC_TYPES:
+        return None
+    return img
+
+
+def fetch_imgur(s: Settings, tag: str) -> list[dict]:
+    """Top de la ventana s.imgur_window de un tag de la galería de Imgur."""
+    with _client(s) as c:
+        r = c.get(
+            f"https://api.imgur.com/3/gallery/t/{tag}/top/{s.imgur_window}/0",
+            headers={"Authorization": f"Client-ID {s.imgur_client_id}"},
+        )
+        r.raise_for_status()
+    data = r.json().get("data") or {}
+    items = data.get("items", []) if isinstance(data, dict) else data
+    posts = []
+    for item in items[: s.posts_per_source]:
+        if item.get("nsfw"):
+            continue
+        img = _imgur_image(item)
+        if not img:
+            continue
+        title = item.get("title") or ""
+        if img.get("description"):
+            title = f"{title}\n{img['description']}".strip()
+        posts.append({
+            "source": f"imgur:#{tag}",
+            "post_id": f"imgur:{item['id']}",
+            "url": img["link"],
+            "permalink": item.get("link") or f"https://imgur.com/gallery/{item['id']}",
+            "title": title[:300],
+            "score": int(item.get("points") or item.get("score") or 0),
+            "created_utc": float(item.get("datetime") or img.get("datetime") or 0),
+        })
+    return _with_pop(posts)
+
+
 # ---------- Reddit (opcional, necesita app) ----------
 
 def fetch_reddit(s: Settings, subreddit: str) -> list[dict]:
@@ -131,6 +179,8 @@ def fetch_reddit(s: Settings, subreddit: str) -> list[dict]:
 def all_sources(s: Settings) -> list[tuple[str, callable, str]]:
     out = [("lemmy", fetch_lemmy, c) for c in s.lemmy_communities]
     out += [("mastodon", fetch_mastodon, h) for h in s.mastodon_hashtags]
+    if s.imgur_client_id:
+        out += [("imgur", fetch_imgur, t) for t in s.imgur_tags]
     if s.reddit_client_id and s.reddit_client_secret:
         out += [("reddit", fetch_reddit, sub) for sub in s.subreddits]
     return out
