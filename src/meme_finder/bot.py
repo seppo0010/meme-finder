@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import random
+import sqlite3
 import time
 from collections import defaultdict
 
@@ -65,7 +66,13 @@ def build(s: Settings) -> Application:
         except (ValueError, KeyError):
             await q.answer("Voto inválido")
             return
-        db.record_vote(conn, meme_id, value)
+        try:
+            db.record_vote(conn, meme_id, value)
+        except sqlite3.OperationalError as e:  # p. ej. la tanda tiene la base bloqueada
+            conn.rollback()
+            log.warning("No pude guardar el voto de %s: %s", meme_id, e)
+            await q.answer("La base está ocupada, probá de nuevo en un rato", show_alert=True)
+            return
         await q.answer(f"Anotado {VOTE_EMOJI[value]}")
         try:
             await q.edit_message_reply_markup(keyboard(meme_id, selected=key))

@@ -78,6 +78,9 @@ def describe_new(s: Settings, conn: sqlite3.Connection, model: rank.Model) -> in
                 path.unlink(missing_ok=True)
                 conn.commit()
                 continue
+            # Commit antes del modelo local: si no, la base queda bloqueada para
+            # escritura durante toda la inferencia y el bot no puede guardar votos.
+            conn.commit()
             d = describe.describe_local(s, path, row["title"])
             if not d["is_meme"]:
                 db.update(conn, row["id"], status="rejected", desc_local=d["description"])
