@@ -38,6 +38,13 @@ max_age_days = 2
 tags = ["memes", "funny", "comics"]
 window = "day"
 
+# Tumblr: posts recientes de tags (del más nuevo al más viejo, casi sin notas todavía).
+# Sólo se usa si hay TUMBLR_OAUTH_CONSUMER_KEY en .env. Los tags en español están muertos.
+[tumblr]
+tags = ["memes", "meme", "funny", "shitpost"]
+max_age_days = 1
+max_pages = 5
+
 # Reddit: sólo se usa si hay REDDIT_CLIENT_ID y REDDIT_CLIENT_SECRET en .env.
 [reddit]
 subreddits = [

@@ -1,4 +1,4 @@
-"""Fuentes de memes: Lemmy y Mastodon (APIs públicas, sin credenciales), Imgur y Reddit (opcionales)."""
+"""Fuentes de memes: Lemmy y Mastodon (APIs públicas, sin credenciales), Imgur, Tumblr y Reddit (opcionales)."""
 
 from __future__ import annotations
 
@@ -168,6 +168,55 @@ def fetch_imgur(s: Settings, tag: str) -> list[dict]:
     return _with_pop(posts)
 
 
+# ---------- Tumblr (necesita la consumer key de una app) ----------
+
+_IMG_RE = re.compile(r'<img[^>]+src="([^"]+)"')
+
+
+def _tumblr_image(post: dict) -> str | None:
+    """URL de la única imagen estática de un post de Tumblr; None si no hay o hay varias."""
+    if post.get("type") == "photo":
+        urls = [ph["original_size"]["url"] for ph in post.get("photos", [])]
+    else:
+        urls = _IMG_RE.findall(post.get("body") or "")
+    if len(urls) != 1:
+        return None
+    url = html.unescape(urls[0])
+    return url if urlparse(url).path.lower().endswith(STATIC_EXTS) else None
+
+
+def fetch_tumblr(s: Settings, tag: str) -> list[dict]:
+    """Posts recientes con una imagen de un tag; Tumblr los da del más nuevo al más viejo."""
+    cutoff = time.time() - s.tumblr_max_age_days * 86400
+    posts, before = [], None
+    with _client(s) as c:
+        for _ in range(s.tumblr_max_pages):
+            params = {"tag": tag, "api_key": s.tumblr_consumer_key}
+            if before:
+                params["before"] = before
+            r = c.get("https://api.tumblr.com/v2/tagged", params=params)
+            r.raise_for_status()
+            page = r.json().get("response") or []
+            for p in page:
+                url = _tumblr_image(p)
+                if not url or p["timestamp"] < cutoff:
+                    continue
+                text = _plain(p.get("body") or p.get("caption") or "")
+                posts.append({
+                    "source": f"tumblr:#{tag}",
+                    "post_id": f"tumblr:{p['id_string']}",
+                    "url": url,
+                    "permalink": p["post_url"],
+                    "title": " ".join(filter(None, [p.get("title"), text]))[:300],
+                    "score": int(p.get("note_count") or 0),
+                    "created_utc": float(p["timestamp"]),
+                })
+            if not page or len(posts) >= s.posts_per_source or page[-1]["timestamp"] < cutoff:
+                break
+            before = page[-1]["timestamp"]
+    return _with_pop(posts[: s.posts_per_source])
+
+
 # ---------- Reddit (opcional, necesita app) ----------
 
 def fetch_reddit(s: Settings, subreddit: str) -> list[dict]:
@@ -181,6 +230,8 @@ def all_sources(s: Settings) -> list[tuple[str, callable, str]]:
     out += [("mastodon", fetch_mastodon, h) for h in s.mastodon_hashtags]
     if s.imgur_client_id:
         out += [("imgur", fetch_imgur, t) for t in s.imgur_tags]
+    if s.tumblr_consumer_key:
+        out += [("tumblr", fetch_tumblr, t) for t in s.tumblr_tags]
     if s.reddit_client_id and s.reddit_client_secret:
         out += [("reddit", fetch_reddit, sub) for sub in s.subreddits]
     return out

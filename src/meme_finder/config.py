@@ -23,6 +23,7 @@ class Settings:
     tg_api_id: int = 0  # API de usuario de Telegram, para leer canales
     tg_api_hash: str = ""
     imgur_client_id: str = ""
+    tumblr_consumer_key: str = ""
 
     # Fuentes
     user_agent: str = "meme-finder/0.1 (lector personal de memes)"
@@ -37,6 +38,9 @@ class Settings:
     telegram_max_age_days: float = 2.0
     imgur_tags: list[str] = field(default_factory=list)  # sólo si hay IMGUR_CLIENT_ID
     imgur_window: str = "day"  # day | week | month | year | all
+    tumblr_tags: list[str] = field(default_factory=list)  # sólo si hay TUMBLR_OAUTH_CONSUMER_KEY
+    tumblr_max_age_days: float = 1.0
+    tumblr_max_pages: int = 5  # 20 posts por página
     subreddits: list[str] = field(default_factory=list)  # sólo si hay app de Reddit
 
     # Envío
@@ -86,13 +90,14 @@ def load(root: Path | None = None) -> Settings:
     s.tg_api_id = int(api_id) if api_id else 0
     s.tg_api_hash = os.environ.get("TG_API_HASH", "")
     s.imgur_client_id = os.environ.get("IMGUR_CLIENT_ID", "")
+    s.tumblr_consumer_key = os.environ.get("TUMBLR_OAUTH_CONSUMER_KEY", "")
 
     toml_path = root / "sources.toml"
     if toml_path.exists():
         data = tomllib.loads(toml_path.read_text())
         for key, value in data.get("general", {}).items():
             _set(s, key, value)
-        for prefix in ("lemmy", "mastodon", "telegram", "imgur"):
+        for prefix in ("lemmy", "mastodon", "telegram", "imgur", "tumblr"):
             for key, value in data.get(prefix, {}).items():
                 _set(s, f"{prefix}_{key}", value)
         for key, value in data.get("reddit", {}).items():
