@@ -1,8 +1,8 @@
 [Unit]
-Description=meme-finder: tandas de 10:00, 15:00 y 20:00
+Description=meme-finder: tandas de 10:00, 14:00, 18:00 y 22:00
 
 [Timer]
-OnCalendar=*-*-* 10,15,20:00:00
+OnCalendar=*-*-* 10,14,18,22:00:00
 Persistent=true
 
 [Install]

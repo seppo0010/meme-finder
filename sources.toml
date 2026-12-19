@@ -54,7 +54,7 @@ subreddits = [
 ]
 
 [envio]
-daily_cap = 12
+daily_cap = 16
 batch_size = 4
 explore_per_batch = 1
 

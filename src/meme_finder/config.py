@@ -44,7 +44,7 @@ class Settings:
     subreddits: list[str] = field(default_factory=list)  # sólo si hay app de Reddit
 
     # Envío
-    daily_cap: int = 12
+    daily_cap: int = 16
     batch_size: int = 4
     explore_per_batch: int = 1
 
@@ -53,7 +53,7 @@ class Settings:
     vision_model: str = "gemma3:4b"
     embed_model: str = "nomic-embed-text"
     candidates_per_batch: int = 25  # cuántos describe el modelo local por tanda
-    finalists_per_batch: int = 7  # cuántos pasan por claude -p (≈20 por día)
+    finalists_per_batch: int = 7  # cuántos pasan por claude -p (≈28 por día)
     use_claude: bool = True
     claude_model: str = "sonnet"
 

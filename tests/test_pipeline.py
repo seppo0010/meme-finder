@@ -62,7 +62,7 @@ def test_batch_flow(tmp_path, monkeypatch):
     for r in rows:
         db.update(conn, r["id"], status="sent", sent_at=time.time())
     conn.commit()
-    assert pipeline.remaining_today(s, conn) == 8
+    assert pipeline.remaining_today(s, conn) == s.daily_cap - 4
 
     # Lo pedido con /mas no cuenta para el tope, y si no hay listos usa los descriptos.
     extra = pipeline.choose_on_demand(s, conn, 5, rng)
@@ -70,7 +70,7 @@ def test_batch_flow(tmp_path, monkeypatch):
     for r in extra:
         db.update(conn, r["id"], status="sent", sent_at=time.time(), requested=1)
     conn.commit()
-    assert pipeline.remaining_today(s, conn) == 8
+    assert pipeline.remaining_today(s, conn) == s.daily_cap - 4
     assert db.sent_today(conn, include_requested=True) == 9
 
     db.record_vote(conn, rows[0]["id"], 2)
