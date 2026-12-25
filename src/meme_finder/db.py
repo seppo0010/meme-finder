@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS memes (
     humor         TEXT,
     template      TEXT,
     embedding     BLOB,
+    summary       TEXT,           -- una línea de Claude, ejemplo para el juez
+    format        TEXT,
+    judge_prob    REAL,           -- 0..1, lo que predijo el juez antes de tu voto
+    judge_reason  TEXT,
+    model_score   REAL,           -- puntaje del ranking sin juez en ese momento, para comparar
     sent_at       REAL,
     tg_message_id INTEGER,
     explore       INTEGER DEFAULT 0,
@@ -76,6 +81,10 @@ def connect(path: Path) -> sqlite3.Connection:
             [(a, r["id"]) for r in rows if (a := author_from_permalink(r["source"], r["permalink"]))],
         )
         conn.commit()
+    for col, kind in (("summary", "TEXT"), ("format", "TEXT"), ("judge_prob", "REAL"),
+                      ("judge_reason", "TEXT"), ("model_score", "REAL")):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE memes ADD COLUMN {col} {kind}")
     return conn
 
 

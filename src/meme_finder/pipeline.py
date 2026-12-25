@@ -7,7 +7,9 @@ import logging
 import random
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from statistics import median
 
 from . import db, describe, images, rank, sources
 from .config import Settings
@@ -102,12 +104,29 @@ def describe_new(s: Settings, conn: sqlite3.Connection, model: rank.Model) -> in
     return done
 
 
+def _claude_map(s: Settings, fn, rows: list[sqlite3.Row]) -> dict[int, dict | None]:
+    """Corre fn(row) en paralelo; None donde falló. La base sólo se toca desde el hilo principal."""
+    def one(row):
+        try:
+            return fn(row)
+        except Exception as e:
+            log.warning("claude -p falló para %s: %s", row["id"], e)
+            return None
+
+    with ThreadPoolExecutor(s.claude_workers) as ex:
+        return dict(zip([r["id"] for r in rows], ex.map(one, rows)))
+
+
 def refine_finalists(s: Settings, conn: sqlite3.Connection, model: rank.Model, rng: random.Random) -> int:
     """Pasa por `claude -p` a los mejores descriptos (y a uno de exploración)."""
     rows = {r["id"]: r for r in _candidates(conn, ("described",))}
     ranked = rank.score([_item(r) for r in rows.values()], model, s.cold_start_votes)
     best, explore = rank.pick(ranked, s.finalists_per_batch, 1 if s.explore_per_batch else 0, rng)
     done = 0
+    results = {}
+    if s.use_claude:
+        results = _claude_map(s, lambda r: describe.describe_claude(s, Path(r["local_path"]), r["title"]),
+                              [rows[it.id] for it in best + explore])
     for it in best + explore:
         row = rows[it.id]
         is_explore = int(it in explore)
@@ -115,10 +134,8 @@ def refine_finalists(s: Settings, conn: sqlite3.Connection, model: rank.Model, r
             db.update(conn, it.id, status="ready", explore=is_explore)
             conn.commit()
             continue
-        try:
-            d = describe.describe_claude(s, Path(row["local_path"]), row["title"])
-        except Exception as e:
-            log.warning("claude -p falló para %s, uso la descripción local: %s", it.id, e)
+        d = results[it.id]
+        if d is None:  # falló: queda la descripción local
             db.update(conn, it.id, status="ready", explore=is_explore)
             conn.commit()
             continue
@@ -129,12 +146,62 @@ def refine_finalists(s: Settings, conn: sqlite3.Connection, model: rank.Model, r
             db.update(
                 conn, it.id, status="ready", explore=is_explore, desc_claude=d["description"],
                 lang=d["language"], topics=d["topics"], humor=d["humor"],
-                template=d["template"], embedding=emb,
+                template=d["template"], embedding=emb, summary=d["summary"], format=d["format"],
             )
             done += 1
         conn.commit()
     log.info("%d finalistas refinados con claude", done)
     return done
+
+
+# ---------- juez de gusto ----------
+
+def fill_summaries(s: Settings, conn: sqlite3.Connection) -> int:
+    """Resume lo votado que no pasó por Claude (p. ej. pedido con /mas): son los ejemplos del juez."""
+    voted = sorted(db.voted_memes(conn), key=lambda r: r["sent_at"] or 0, reverse=True)
+    pending = [r for r in voted if not r["summary"]]
+    pending = [r for r in pending if r["local_path"] and Path(r["local_path"]).exists()]
+    results = _claude_map(s, lambda r: describe.describe_claude(s, Path(r["local_path"]), r["title"]),
+                          pending[: s.summaries_per_batch])
+    for meme_id, d in results.items():
+        if d:
+            db.update(conn, meme_id, summary=d["summary"], format=d["format"])
+    conn.commit()
+    return sum(d is not None for d in results.values())
+
+
+def judge_ready(s: Settings, conn: sqlite3.Connection, model: rank.Model) -> int:
+    """El juez estima cuánto te va a gustar cada meme listo que todavía no evaluó."""
+    if not (s.use_claude and s.use_judge) or model.n_votes < s.cold_start_votes:
+        return 0
+    fill_summaries(s, conn)
+    voted = sorted((r for r in db.voted_memes(conn) if r["summary"]), key=lambda r: r["sent_at"] or 0)
+    examples = [(r["vote"], r["format"], r["summary"]) for r in voted[-s.judge_max_examples:]]
+    if len(examples) < s.cold_start_votes:
+        return 0
+    rows = [r for r in _candidates(conn, ("ready",)) if r["judge_prob"] is None and r["local_path"]]
+    scores = {i.id: i.score for i in rank.score([_item(r) for r in rows], model, s.cold_start_votes)}
+    results = _claude_map(s, lambda r: describe.judge(s, Path(r["local_path"]), r["title"], examples), rows)
+    done = 0
+    for meme_id, d in results.items():
+        if d:
+            db.update(conn, meme_id, judge_prob=d["prob"], judge_reason=d["reason"], model_score=scores[meme_id])
+            done += 1
+    conn.commit()
+    log.info("%d memes evaluados por el juez", done)
+    return done
+
+
+def _apply_judge(ranked: list[rank.Item], rows: dict[int, sqlite3.Row]) -> list[rank.Item]:
+    """Ordena por lo que estimó el juez. Lo que no pudo evaluar va con la mediana."""
+    probs = [r["judge_prob"] for r in rows.values() if r["judge_prob"] is not None]
+    if not probs:
+        return ranked
+    mid = median(probs)
+    for it in ranked:
+        prob = rows[it.id]["judge_prob"]
+        it.score = mid if prob is None else prob
+    return sorted(ranked, key=lambda i: i.score, reverse=True)  # estable: empata el puntaje anterior
 
 
 # ---------- selección y envío ----------
@@ -146,6 +213,8 @@ def choose(
     model = load_model(conn)
     rows = {r["id"]: r for r in _candidates(conn, statuses)}
     ranked = rank.score([_item(r) for r in rows.values()], model, s.cold_start_votes)
+    if s.use_judge:
+        ranked = _apply_judge(ranked, rows)
     # Los marcados para explorar sólo entran por el cupo de exploración.
     explore_ids = {i for i, r in rows.items() if r["explore"]}
     normal = [it for it in ranked if it.id not in explore_ids]
@@ -207,6 +276,7 @@ def run_batch(s: Settings, dry_run: bool = False, skip_fetch: bool = False) -> l
     model = load_model(conn)
     describe_new(s, conn, model)
     refine_finalists(s, conn, model, rng)
+    judge_ready(s, conn, model)
     rows = choose(s, conn, n, min(s.explore_per_batch, n), rng)
     if dry_run:
         for r in rows:

@@ -32,6 +32,33 @@ SCHEMA = {
     "required": ["is_meme", "text", "description", "language", "topics", "humor", "template"],
 }
 
+# Lo que lee el juez de cada meme votado. Lo escribe Claude: el modelo local a veces entiende mal el chiste.
+FORMATS = [
+    "captura de tuit o post", "solo texto", "historieta o ilustración",
+    "plantilla o foto con texto", "foto sin texto", "otro",
+]
+CLAUDE_SCHEMA = {
+    **SCHEMA,
+    "properties": {
+        **SCHEMA["properties"],
+        "summary": {
+            "type": "string",
+            "description": "una línea en español, máx. 45 palabras: qué muestra, texto clave, cuál es el "
+            "remate y cómo funciona. Neutral, sin juzgar si es bueno",
+        },
+        "format": {"type": "string", "enum": FORMATS},
+    },
+    "required": [*SCHEMA["required"], "summary", "format"],
+}
+JUDGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reason": {"type": "string", "description": "una oración"},
+        "prob": {"type": "integer", "minimum": 0, "maximum": 100, "description": "probabilidad de 👍"},
+    },
+    "required": ["reason", "prob"],
+}
+
 PROMPT = (
     "Analizá este meme. Transcribí el texto visible, explicá qué muestra y cuál es el chiste, "
     "indicá el idioma, de 2 a 5 temas cortos en español, el tipo de humor y la plantilla si la "
@@ -59,21 +86,37 @@ def describe_local(s: Settings, path: Path, title: str) -> dict:
 
 
 def describe_claude(s: Settings, path: Path, title: str) -> dict:
-    prompt = (
+    d = _claude(s, path, CLAUDE_SCHEMA, (
         f"Leé la imagen {path.resolve()} con la herramienta Read. {PROMPT}\n"
         f"Título del post: {title!r}."
-    )
+    ))
+    return {**_clean(d), "summary": (d.get("summary") or "").strip(), "format": d.get("format") or "otro"}
+
+
+def judge(s: Settings, path: Path, title: str, examples: list[tuple[int, str, str]]) -> dict:
+    """Estima si el meme te va a gustar a partir de lo votado: [(voto, formato, resumen)]."""
+    votes = "\n".join(f"{'👍' if v > 0 else '👎'} [{fmt}] {summary}" for v, fmt, summary in examples)
+    d = _claude(s, path, JUDGE_SCHEMA, (
+        f"Una persona votó estos memes:\n\n{votes}\n\n"
+        f"Leé la imagen {path.resolve()} con Read (título del post: {title!r}). Según el gusto que "
+        "muestran esos votos, estimá la probabilidad de que le ponga 👍 a este meme. Mirá si el chiste "
+        "funciona y no sólo el tema. Usá toda la escala, con valores finos, para poder ordenar memes entre sí."
+    ))
+    return {"prob": min(100, max(0, int(d["prob"]))) / 100, "reason": (d.get("reason") or "").strip()}
+
+
+def _claude(s: Settings, path: Path, schema: dict, prompt: str) -> dict:
     cmd = [
-        "claude", "-p", prompt,
+        "claude", "-p",
         "--model", s.claude_model,
         "--output-format", "json",
-        "--json-schema", json.dumps(SCHEMA),
+        "--json-schema", json.dumps(schema),
         "--tools", "Read",
         "--allowedTools", "Read",
         "--add-dir", str(path.parent.resolve()),
         "--no-session-persistence",
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=path.parent)
+    proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=300, cwd=path.parent)
     if proc.returncode != 0:
         raise RuntimeError(f"claude -p falló: {proc.stderr.strip() or proc.stdout.strip()}")
     out = json.loads(proc.stdout)
@@ -82,7 +125,7 @@ def describe_claude(s: Settings, path: Path, title: str) -> dict:
     data = out.get("structured_output")
     if data is None:
         data = json.loads(out["result"])
-    return _clean(data)
+    return data
 
 
 def _clean(d: dict) -> dict:

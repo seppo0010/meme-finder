@@ -11,6 +11,7 @@ def fake_desc(topic):
     return {
         "is_meme": True, "text": "t", "description": f"meme de {topic}",
         "language": "es", "topics": [topic], "humor": "ironía", "template": "",
+        "summary": f"resumen de {topic}", "format": "otro",
     }
 
 

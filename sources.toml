@@ -73,9 +73,10 @@ explore_per_batch = 1
 vision_model = "gemma3:4b"
 embed_model = "nomic-embed-text"
 candidates_per_batch = 15  # ~45 s cada uno con gemma3:4b en una GPU de 3 GB
-finalists_per_batch = 7
+finalists_per_batch = 15  # cada uno usa dos llamadas a claude -p: describir y juzgar
 use_claude = true
 claude_model = "sonnet"
+use_judge = true  # Claude estima si te va a gustar, con tus votos como ejemplos
 
 [ranking]
 cold_start_votes = 15

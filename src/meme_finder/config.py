@@ -56,9 +56,15 @@ class Settings:
     vision_model: str = "gemma3:4b"
     embed_model: str = "nomic-embed-text"
     candidates_per_batch: int = 25  # cuántos describe el modelo local por tanda
-    finalists_per_batch: int = 7  # cuántos pasan por claude -p (≈28 por día)
+    finalists_per_batch: int = 7  # cuántos pasan por claude -p (no cuenta la llamada del juez)
     use_claude: bool = True
     claude_model: str = "sonnet"
+
+    # Juez de gusto (claude -p con tus votos como ejemplos)
+    use_judge: bool = True
+    judge_max_examples: int = 300  # los votos más recientes
+    summaries_per_batch: int = 20  # resúmenes atrasados (p. ej. de lo pedido con /mas) por tanda
+    claude_workers: int = 4  # llamadas a claude -p en paralelo
 
     # Ranking
     cold_start_votes: int = 15

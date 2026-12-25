@@ -134,11 +134,20 @@ def stats_text(s: Settings, conn) -> str:
         return "\n".join(f"  {k}: {avg:+.1f} ({c})" for k, avg, c in items[:n]) or "  (pocos datos)"
 
     warm = len(voted) >= s.cold_start_votes
+    judged: dict[bool, list[float]] = {True: [], False: []}
+    for r in voted:
+        if r["judge_prob"] is not None:
+            judged[r["vote"] > 0].append(r["judge_prob"])
+
+    def mean(xs: list[float]) -> str:
+        return f"{sum(xs) / len(xs):.0%} ({len(xs)})" if xs else "sin datos"
+
     lines = [
         f"Votos: {len(voted)}  🤣 {counts[2]}  👍 {counts[1]}  👎 {counts[-1]}",
         f"Enviados hoy: {db.sent_today(conn)}/{s.daily_cap} automáticos"
         f" + {db.sent_today(conn, include_requested=True) - db.sent_today(conn)} pedidos",
         "Modo: " + ("aprendiendo de tus votos" if warm else f"arranque en frío (faltan {s.cold_start_votes - len(voted)} votos)"),
+        f"Juez, promedio que estimó: 👍 {mean(judged[True])}, 👎 {mean(judged[False])}",
         "",
         "Temas que más te gustan:", top(by_topic, 6, True),
         "Temas que menos:", top(by_topic, 4, False),
