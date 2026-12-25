@@ -119,7 +119,7 @@ def _claude_map(s: Settings, fn, rows: list[sqlite3.Row]) -> dict[int, dict | No
         try:
             return fn(row)
         except Exception as e:
-            log.warning("claude -p falló para %s: %s", row["id"], e)
+            log.warning("%s falló para %s: %s", s.judge_backend, row["id"], e)
             return None
 
     with ThreadPoolExecutor(s.claude_workers) as ex:
@@ -189,7 +189,7 @@ def refine_finalists(
             db.update(conn, it.id, **fields)
             done += 1
         conn.commit()
-    log.info("%d finalistas refinados con claude%s", done, " (describe+juez)" if use_combined else "")
+    log.info("%d finalistas refinados con %s%s", done, s.judge_backend, " (describe+juez)" if use_combined else "")
     return done
 
 

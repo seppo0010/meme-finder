@@ -94,10 +94,7 @@ def describe_local(s: Settings, path: Path, title: str) -> dict:
 
 
 def describe_claude(s: Settings, path: Path, title: str) -> dict:
-    d = _claude(s, path, CLAUDE_SCHEMA, (
-        f"Leé la imagen {path.resolve()} con la herramienta Read. {PROMPT}\n"
-        f"Título del post: {title!r}."
-    ))
+    d = _remote(s, path, CLAUDE_SCHEMA, f"{PROMPT}\nTítulo del post: {title!r}.")
     return {**_clean(d), "summary": (d.get("summary") or "").strip(), "format": d.get("format") or "otro"}
 
 
@@ -122,9 +119,9 @@ def _judge_instructions(examples: list[tuple[int, str, str]]) -> str:
 
 def judge(s: Settings, path: Path, title: str, examples: list[tuple[int, str, str]]) -> dict:
     """Estima si el meme te va a gustar a partir de lo votado: [(voto, formato, resumen)]."""
-    d = _claude(s, path, JUDGE_SCHEMA, (
+    d = _remote(s, path, JUDGE_SCHEMA, (
         f"{_judge_instructions(examples)}\n\n"
-        f"Leé la imagen {path.resolve()} con Read (título del post: {title!r})."
+        f"Título del post: {title!r}."
     ))
     return {"prob": min(100, max(0, int(d["prob"]))) / 100, "reason": (d.get("reason") or "").strip()}
 
@@ -132,10 +129,9 @@ def judge(s: Settings, path: Path, title: str, examples: list[tuple[int, str, st
 def describe_and_judge(
     s: Settings, path: Path, title: str, examples: list[tuple[int, str, str]]
 ) -> dict:
-    """Una sola llamada a claude -p: describe, resume y estima si te va a gustar."""
-    d = _claude(s, path, DESCRIBE_AND_JUDGE_SCHEMA, (
-        f"Leé la imagen {path.resolve()} con la herramienta Read. {PROMPT}\n"
-        f"Título del post: {title!r}.\n\n"
+    """Una sola llamada al backend remoto: describe, resume y estima si te va a gustar."""
+    d = _remote(s, path, DESCRIBE_AND_JUDGE_SCHEMA, (
+        f"{PROMPT}\nTítulo del post: {title!r}.\n\n"
         f"{_judge_instructions(examples)}"
     ))
     return {
@@ -145,6 +141,48 @@ def describe_and_judge(
         "prob": min(100, max(0, int(d["prob"]))) / 100,
         "reason": (d.get("reason") or "").strip(),
     }
+
+
+def _remote(s: Settings, path: Path, schema: dict, prompt: str) -> dict:
+    if s.judge_backend == "gemini":
+        return _gemini(s, path, schema, prompt)
+    if s.judge_backend == "claude":
+        return _claude(s, path, schema, f"Leé la imagen {path.resolve()} con la herramienta Read. {prompt}")
+    raise ValueError(f"JUDGE_BACKEND desconocido: {s.judge_backend!r}")
+
+
+def _gemini(s: Settings, path: Path, schema: dict, prompt: str) -> dict:
+    if not s.gemini_api_key:
+        raise RuntimeError("Falta GEMINI_API_KEY en .env (JUDGE_BACKEND=gemini)")
+    model = s.gemini_model.removeprefix("models/")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "contents": [{
+            "parts": [
+                {"text": prompt},
+                {"inline_data": {"mime_type": "image/jpeg", "data": to_base64_jpeg(path)}},
+            ],
+        }],
+        "generationConfig": {
+            "temperature": 0.2,
+            "response_mime_type": "application/json",
+            "response_schema": schema,
+        },
+    }
+    r = httpx.post(
+        url,
+        headers={"x-goog-api-key": s.gemini_api_key, "Content-Type": "application/json"},
+        json=payload,
+        timeout=120,
+    )
+    if r.is_error:
+        raise RuntimeError(f"Gemini HTTP {r.status_code}: {r.text[:400]}")
+    data = r.json()
+    try:
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+    except (KeyError, IndexError) as e:
+        raise RuntimeError(f"Respuesta inesperada de Gemini: {str(data)[:400]}") from e
+    return json.loads(text)
 
 
 def _claude(s: Settings, path: Path, schema: dict, prompt: str) -> dict:

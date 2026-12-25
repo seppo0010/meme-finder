@@ -24,6 +24,8 @@ class Settings:
     tg_api_hash: str = ""
     imgur_client_id: str = ""
     tumblr_consumer_key: str = ""
+    gemini_api_key: str = ""
+    judge_backend: str = "claude"  # "claude" | "gemini" (env JUDGE_BACKEND)
 
     # Fuentes
     user_agent: str = "meme-finder/0.1 (lector personal de memes)"
@@ -59,6 +61,7 @@ class Settings:
     finalists_per_batch: int = 7  # cuántos pasan por claude -p (no cuenta la llamada del juez)
     use_claude: bool = True
     claude_model: str = "sonnet"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     # Juez de gusto (claude -p con tus votos como ejemplos)
     use_judge: bool = True
@@ -107,6 +110,8 @@ def load(root: Path | None = None) -> Settings:
     s.tg_api_hash = os.environ.get("TG_API_HASH", "")
     s.imgur_client_id = os.environ.get("IMGUR_CLIENT_ID", "")
     s.tumblr_consumer_key = os.environ.get("TUMBLR_OAUTH_CONSUMER_KEY", "")
+    s.gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    env_backend = os.environ.get("JUDGE_BACKEND", "").strip().lower()
 
     toml_path = root / "sources.toml"
     if toml_path.exists():
@@ -121,6 +126,10 @@ def load(root: Path | None = None) -> Settings:
         for section in ("envio", "clasificacion", "ranking"):
             for key, value in data.get(section, {}).items():
                 _set(s, key, value)
+    if env_backend:
+        s.judge_backend = env_backend
+    if s.judge_backend not in ("claude", "gemini"):
+        raise SystemExit(f"JUDGE_BACKEND inválido: {s.judge_backend!r} (usá 'claude' o 'gemini')")
     return s
 
 

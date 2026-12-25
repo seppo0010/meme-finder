@@ -70,3 +70,41 @@ def test_judge_ready_respects_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(describe, "judge", lambda s, p, t, ex: calls.append(t) or {"prob": 0.5, "reason": "ok"})
     assert pipeline.judge_ready(s, conn, pipeline.load_model(conn)) == 2
     assert len(calls) == 2
+
+
+def test_gemini_backend_request_and_response(tmp_path, monkeypatch):
+    import httpx
+    from PIL import Image
+
+    img_path = tmp_path / "m.png"
+    Image.new("RGB", (16, 16), (120, 80, 40)).save(img_path)
+    seen = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        seen["url"] = url
+        seen["headers"] = headers
+        seen["payload"] = json
+        body = {
+            "candidates": [{
+                "content": {
+                    "parts": [{"text": '{"prob": 73, "reason": "buen remate"}'}]
+                }
+            }]
+        }
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(describe.httpx, "post", fake_post)
+    s = config.Settings(
+        judge_backend="gemini",
+        gemini_api_key="test-key",
+        gemini_model="models/gemini-3.5-flash-lite",
+    )
+    out = describe.judge(s, img_path, "titulo", [(2, "historieta", "muy bueno")])
+    assert out == {"prob": 0.73, "reason": "buen remate"}
+    assert seen["url"] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+    assert seen["headers"]["x-goog-api-key"] == "test-key"
+    gen = seen["payload"]["generationConfig"]
+    assert gen["response_mime_type"] == "application/json"
+    assert gen["response_schema"] == describe.JUDGE_SCHEMA
+    assert seen["payload"]["contents"][0]["parts"][1]["inline_data"]["mime_type"] == "image/jpeg"
+    assert "🤣" in seen["payload"]["contents"][0]["parts"][0]["text"]
