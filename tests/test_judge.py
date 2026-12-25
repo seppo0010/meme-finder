@@ -51,9 +51,9 @@ def test_judge_orders_ready(tmp_path, monkeypatch):
     assert len(seen) == 1
 
 
-def test_format_votes_keeps_lol():
+def test_format_votes_binary():
     txt = describe._format_votes([(2, "historieta", "genial"), (1, "otro", "bien"), (-1, "otro", "mal")])
-    assert txt == "🤣 [historieta] genial\n👍 [otro] bien\n👎 [otro] mal"
+    assert txt == "👍 [historieta] genial\n👍 [otro] bien\n👎 [otro] mal"
 
 
 def test_judge_ready_respects_cap(tmp_path, monkeypatch):
@@ -107,4 +107,5 @@ def test_gemini_backend_request_and_response(tmp_path, monkeypatch):
     assert gen["response_mime_type"] == "application/json"
     assert gen["response_schema"] == describe.JUDGE_SCHEMA
     assert seen["payload"]["contents"][0]["parts"][1]["inline_data"]["mime_type"] == "image/jpeg"
-    assert "🤣" in seen["payload"]["contents"][0]["parts"][0]["text"]
+    assert "🤣" not in seen["payload"]["contents"][0]["parts"][0]["text"]
+    assert "👍" in seen["payload"]["contents"][0]["parts"][0]["text"]

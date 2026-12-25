@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS memes_url ON memes(url);
 
 CREATE TABLE IF NOT EXISTS votes (
     meme_id INTEGER PRIMARY KEY REFERENCES memes(id),
-    vote    INTEGER NOT NULL,   -- -1 👎, 1 👍, 2 🤣
+    vote    INTEGER NOT NULL,   -- -1 👎, 1 👍
     at      REAL NOT NULL
 );
 
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS source_stats (
 );
 """
 
-VOTE_VALUES = {"down": -1, "up": 1, "lol": 2}
+VOTE_VALUES = {"down": -1, "up": 1}
 
 
 def connect(path: Path) -> sqlite3.Connection:

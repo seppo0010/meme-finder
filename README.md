@@ -1,6 +1,6 @@
 # meme-finder
 
-Busca memes nuevos en Lemmy, Mastodon, historietas por RSS, Imgur, Tumblr y canales de Telegram (en español e inglés), te los manda por Telegram en cuatro tandas de 4 por día y aprende de tus votos (👎 👍 🤣) para mandarte más de los que te gustan.
+Busca memes nuevos en Lemmy, Mastodon, historietas por RSS, Imgur, Tumblr y canales de Telegram (en español e inglés), te los manda por Telegram en cuatro tandas de 4 por día y aprende de tus votos (👎 👍) para mandarte más de los que te gustan.
 
 ## Cómo funciona
 

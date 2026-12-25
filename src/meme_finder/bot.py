@@ -21,7 +21,7 @@ from .config import Settings
 from .telegram_send import keyboard, send_meme
 
 log = logging.getLogger(__name__)
-VOTE_EMOJI = {-1: "👎", 1: "👍", 2: "🤣"}
+VOTE_EMOJI = {-1: "👎", 1: "👍"}
 MAS_MAX = 10  # por pedido, para no inundar el chat
 
 
@@ -52,7 +52,7 @@ def build(s: Settings) -> Application:
         elif _allowed(s, update):
             await update.message.reply_text(
                 f"Hola. Te mando solo hasta {s.daily_cap} memes por día en tandas de {s.batch_size}.\n"
-                "Votá con 👎 👍 🤣. /stats para ver qué aprendí, /mas (o /mas 3) si querés más."
+                "Votá con 👎 👍. /stats para ver qué aprendí, /mas (o /mas 3) si querés más."
             )
 
     async def on_vote(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -192,7 +192,7 @@ def stats_text(s: Settings, conn) -> str:
 
     hit_rate = (counts[1] + counts[2]) / len(voted)
     lines = [
-        f"Votos: {len(voted)} ({hit_rate:.0%} 👍)  🤣 {counts[2]}  👍 {counts[1]}  👎 {counts[-1]}",
+        f"Votos: {len(voted)} ({hit_rate:.0%} 👍)  👍 {counts[1] + counts[2]}  👎 {counts[-1]}",
         f"Enviados hoy: {db.sent_today(conn)}/{s.daily_cap} automáticos"
         f" + {db.sent_today(conn, include_requested=True) - db.sent_today(conn)} pedidos",
         f"Cola: new={q.get('new', 0)} described={q.get('described', 0)} ready={q.get('ready', 0)} "

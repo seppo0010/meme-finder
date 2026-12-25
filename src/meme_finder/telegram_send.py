@@ -7,7 +7,7 @@ from pathlib import Path
 
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 
-BUTTONS = [("👎", "down"), ("👍", "up"), ("🤣", "lol")]
+BUTTONS = [("👎", "down"), ("👍", "up")]
 
 
 def keyboard(meme_id: int, selected: str | None = None) -> InlineKeyboardMarkup:

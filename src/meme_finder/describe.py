@@ -54,7 +54,7 @@ JUDGE_SCHEMA = {
     "type": "object",
     "properties": {
         "reason": {"type": "string", "description": "una oración"},
-        "prob": {"type": "integer", "minimum": 0, "maximum": 100, "description": "probabilidad de que le guste (👍 o 🤣)"},
+        "prob": {"type": "integer", "minimum": 0, "maximum": 100, "description": "probabilidad de que le guste (👍)"},
     },
     "required": ["reason", "prob"],
 }
@@ -99,19 +99,14 @@ def describe_claude(s: Settings, path: Path, title: str) -> dict:
 
 
 def _format_votes(examples: list[tuple[int, str, str]]) -> str:
-    def icon(v: int) -> str:
-        if v >= 2:
-            return "🤣"
-        return "👍" if v > 0 else "👎"
-
-    return "\n".join(f"{icon(v)} [{fmt}] {summary}" for v, fmt, summary in examples)
+    return "\n".join(f"{'👍' if v > 0 else '👎'} [{fmt}] {summary}" for v, fmt, summary in examples)
 
 
 def _judge_instructions(examples: list[tuple[int, str, str]]) -> str:
     votes = _format_votes(examples)
     return (
-        f"Una persona votó estos memes (🤣 = le encantó, 👍 = le gustó, 👎 = no le gustó):\n\n{votes}\n\n"
-        "Según el gusto que muestran esos votos, estimá la probabilidad (0-100) de que le ponga 👍 o 🤣 "
+        f"Una persona votó estos memes (👍 = le gustó, 👎 = no le gustó):\n\n{votes}\n\n"
+        "Según el gusto que muestran esos votos, estimá la probabilidad (0-100) de que le ponga 👍 "
         "a este meme. Mirá si el chiste funciona y no sólo el tema. Usá toda la escala, con valores finos, "
         "para poder ordenar memes entre sí."
     )
