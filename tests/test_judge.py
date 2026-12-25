@@ -49,3 +49,24 @@ def test_judge_orders_ready(tmp_path, monkeypatch):
     seen.clear()
     assert pipeline.judge_ready(s, conn, model) == 0
     assert len(seen) == 1
+
+
+def test_format_votes_keeps_lol():
+    txt = describe._format_votes([(2, "historieta", "genial"), (1, "otro", "bien"), (-1, "otro", "mal")])
+    assert txt == "🤣 [historieta] genial\n👍 [otro] bien\n👎 [otro] mal"
+
+
+def test_judge_ready_respects_cap(tmp_path, monkeypatch):
+    s = config.Settings(root=tmp_path, cold_start_votes=2, judge_max_per_batch=2)
+    conn = db.connect(s.db_path)
+    for i in range(2):
+        m = add(conn, tmp_path, i, status="sent", sent_at=float(i), summary=f"s{i}", format="otro")
+        db.record_vote(conn, m, 2 if i == 0 else -1)
+    for i in range(5):
+        add(conn, tmp_path, 10 + i, status="ready", summary="r", format="otro")
+    conn.commit()
+
+    calls = []
+    monkeypatch.setattr(describe, "judge", lambda s, p, t, ex: calls.append(t) or {"prob": 0.5, "reason": "ok"})
+    assert pipeline.judge_ready(s, conn, pipeline.load_model(conn)) == 2
+    assert len(calls) == 2

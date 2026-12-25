@@ -3,18 +3,10 @@
 [general]
 posts_per_source = 40
 
-# Lemmy: API pública, sin credenciales. Comunidades como nombre@instancia.
+# Lemmy: API pública, sin credenciales. Comunidades quitadas (0/15 👍 en la prueba inicial).
 [lemmy]
 instance = "https://lemmy.world"
-communities = [
-  # Inglés
-  "memes@lemmy.ml", "memes@lemmy.world", "memes@sopuli.xyz",
-  "lemmyshitpost@lemmy.world", "microblogmemes@lemmy.world",
-  "programmer_humor@programming.dev", "linuxmemes@lemmy.world",
-  "science_memes@mander.xyz",
-  # Español (poca actividad)
-  "humor@eslemmy.es",
-]
+communities = []
 
 # Mastodon: hashtags con imágenes y cuentas puntuales (usuario@instancia), sin credenciales.
 [mastodon]

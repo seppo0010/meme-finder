@@ -24,7 +24,23 @@ def caption(row) -> str:
     title = html.escape(row["title"] or "")
     link = html.escape(row["permalink"] or row["url"])
     explore = "🎲 " if row["explore"] else ""
-    return f"{explore}<b>{title}</b>\n<a href=\"{link}\">{html.escape(row['source'])}</a>"[:1024]
+    header = f"{explore}<b>{title}</b>" if title else f"{explore}<b>Meme</b>"
+    footer = f"<a href=\"{link}\">{html.escape(row['source'])}</a>"
+    keys = row.keys()
+    prob = row["judge_prob"] if "judge_prob" in keys else None
+    reason = (row["judge_reason"] or "").strip() if "judge_reason" in keys else ""
+    reason_line = ""
+    if prob is not None and reason:
+        reason_line = f"<i>{round(prob * 100)}% · {html.escape(reason)}</i>"
+    elif prob is not None:
+        reason_line = f"<i>{round(prob * 100)}%</i>"
+    tail = "\n".join(filter(None, [reason_line, footer]))
+    budget = 1024 - len(tail) - 1
+    if len(header) > budget:
+        raw_title = (row["title"] or "").strip()
+        keep = max(0, budget - len(explore) - 10)
+        header = f"{explore}<b>{html.escape(raw_title[:keep])}…</b>"
+    return f"{header}\n{tail}"[:1024]
 
 
 async def send_meme(bot: Bot, chat_id: int, row) -> int:

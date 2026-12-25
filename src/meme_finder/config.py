@@ -63,8 +63,15 @@ class Settings:
     # Juez de gusto (claude -p con tus votos como ejemplos)
     use_judge: bool = True
     judge_max_examples: int = 300  # los votos más recientes
+    judge_max_per_batch: int | None = None  # None → usa finalists_per_batch
     summaries_per_batch: int = 20  # resúmenes atrasados (p. ej. de lo pedido con /mas) por tanda
     claude_workers: int = 4  # llamadas a claude -p en paralelo
+
+    # Reintentos y limpieza conservadora de disco
+    max_attempts: int = 2
+    cleanup_enabled: bool = True
+    expired_image_days: float = 14.0  # candidatos sin elegir (new/described/ready)
+    sent_image_days: float = 30.0  # enviados sin voto; los votados se conservan siempre
 
     # Ranking
     cold_start_votes: int = 15

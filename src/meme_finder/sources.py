@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import html
 import logging
 import math
@@ -27,7 +28,7 @@ CURATED_POP = 1.0
 
 
 def popularity(scores: list[int]) -> list[float]:
-    """Percentil de log(score) dentro de la misma fuente, 0..1."""
+    """Percentil de log(score) dentro de la misma fuente, 0..1 (rango medio en empates)."""
     if not scores:
         return []
     logs = [math.log1p(max(sc, 0)) for sc in scores]
@@ -35,7 +36,13 @@ def popularity(scores: list[int]) -> list[float]:
     n = len(order)
     if n == 1:
         return [1.0]
-    return [order.index(v) / (n - 1) for v in logs]
+    bounds: dict[float, tuple[int, int]] = {}
+    for idx, val in enumerate(order):
+        if val not in bounds:
+            bounds[val] = (idx, idx)
+        else:
+            bounds[val] = (bounds[val][0], idx)
+    return [((bounds[v][0] + bounds[v][1]) / 2) / (n - 1) for v in logs]
 
 
 def _with_pop(posts: list[dict]) -> list[dict]:
@@ -52,16 +59,55 @@ def _client(s: Settings) -> httpx.Client:
     return httpx.Client(headers={"User-Agent": s.user_agent}, timeout=30, follow_redirects=True)
 
 
+@contextlib.contextmanager
+def _use_client(s: Settings, client: httpx.Client | None):
+    if client is not None:
+        yield client
+    else:
+        with _client(s) as c:
+            yield c
+
+
+def _get(c: httpx.Client, url: str, **kwargs) -> httpx.Response:
+    """GET con un reintento ante errores de red o 429/5xx."""
+    last_exc = None
+    for attempt in range(2):
+        try:
+            r = c.get(url, **kwargs)
+            if r.status_code in (429, 502, 503, 504) and attempt == 0:
+                time.sleep(1.5)
+                continue
+            r.raise_for_status()
+            return r
+        except httpx.TransportError as e:
+            last_exc = e
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+            raise
+    raise last_exc  # pragma: no cover
+
+
 # ---------- Lemmy ----------
 
-def fetch_lemmy(s: Settings, community: str) -> list[dict]:
+def _lemmy_author(item: dict) -> str | None:
+    creator = item.get("creator") or {}
+    name = creator.get("name") or ""
+    actor_id = creator.get("actor_id") or ""
+    host = urlparse(actor_id).netloc
+    if name and host:
+        return f"{name}@{host}".lower()
+    return name.lower() or None
+
+
+def fetch_lemmy(s: Settings, community: str, client: httpx.Client | None = None) -> list[dict]:
     """Top del día de una comunidad (`nombre@instancia`), leída desde s.lemmy_instance."""
-    with _client(s) as c:
-        r = c.get(
+    with _use_client(s, client) as c:
+        r = _get(
+            c,
             f"{s.lemmy_instance}/api/v3/post/list",
             params={"community_name": community, "sort": "TopDay", "limit": s.posts_per_source},
         )
-        r.raise_for_status()
     posts = []
     for item in r.json().get("posts", []):
         p = item["post"]
@@ -73,6 +119,7 @@ def fetch_lemmy(s: Settings, community: str) -> list[dict]:
             continue
         posts.append({
             "source": f"lemmy:{community}",
+            "author": _lemmy_author(item),
             "post_id": f"lemmy:{p['ap_id']}",
             "url": url,
             "permalink": p["ap_id"],
@@ -126,29 +173,28 @@ def _mastodon_posts(
     return posts
 
 
-def fetch_mastodon_account(s: Settings, account: str) -> list[dict]:
+def fetch_mastodon_account(s: Settings, account: str, client: httpx.Client | None = None) -> list[dict]:
     """Posts recientes con imagen de una cuenta (`usuario@instancia`), leídos en su instancia."""
     user, host = account.lstrip("@").split("@")
-    with _client(s) as c:
-        r = c.get(f"https://{host}/api/v1/accounts/lookup", params={"acct": user})
-        r.raise_for_status()
-        r = c.get(
+    with _use_client(s, client) as c:
+        r = _get(c, f"https://{host}/api/v1/accounts/lookup", params={"acct": user})
+        r = _get(
+            c,
             f"https://{host}/api/v1/accounts/{r.json()['id']}/statuses",
             params={"limit": 40, "only_media": "true", "exclude_replies": "true", "exclude_reblogs": "true"},
         )
-        r.raise_for_status()
     posts = _mastodon_posts(s, r.json(), f"mastodon:@{user}@{host}", host, None)
     return [{**p, "pop": CURATED_POP} for p in posts]
 
 
-def fetch_mastodon(s: Settings, hashtag: str) -> list[dict]:
+def fetch_mastodon(s: Settings, hashtag: str, client: httpx.Client | None = None) -> list[dict]:
     """Posts recientes con imagen de un hashtag, en los idiomas de s.mastodon_languages."""
-    with _client(s) as c:
-        r = c.get(
+    with _use_client(s, client) as c:
+        r = _get(
+            c,
             f"{s.mastodon_instance}/api/v1/timelines/tag/{hashtag}",
             params={"limit": 40, "only_media": "true"},
         )
-        r.raise_for_status()
     host = urlparse(s.mastodon_instance).netloc
     return _with_pop(_mastodon_posts(s, r.json(), f"mastodon:#{hashtag}", host, s.mastodon_languages))
 
@@ -160,15 +206,20 @@ _IMG_TAG_RE = re.compile(r"<img\b[^>]*>")
 _ATTR_RE = re.compile(r'\b(src|title)="([^"]*)"')
 
 
-def fetch_rss(s: Settings, name: str) -> list[dict]:
+def fetch_rss(s: Settings, name: str, client: httpx.Client | None = None) -> list[dict]:
     """Entradas recientes de un feed RSS: la primera imagen estática de cada una."""
-    with _client(s) as c:
-        r = c.get(s.rss_feeds[name])
-        r.raise_for_status()
+    with _use_client(s, client) as c:
+        r = _get(c, s.rss_feeds[name])
     cutoff = time.time() - s.rss_max_age_days * 86400
     posts = []
     for item in ET.fromstring(r.content).iter("item"):
-        created = parsedate_to_datetime(item.findtext("pubDate")).timestamp()
+        pub_date = item.findtext("pubDate")
+        if not pub_date:
+            continue
+        try:
+            created = parsedate_to_datetime(pub_date).timestamp()
+        except (TypeError, ValueError):
+            continue
         tag = _IMG_TAG_RE.search(item.findtext(_CONTENT) or item.findtext("description") or "")
         if created < cutoff or not tag:
             continue
@@ -208,14 +259,14 @@ def _imgur_image(item: dict) -> dict | None:
     return img
 
 
-def fetch_imgur(s: Settings, tag: str) -> list[dict]:
+def fetch_imgur(s: Settings, tag: str, client: httpx.Client | None = None) -> list[dict]:
     """Top de la ventana s.imgur_window de un tag de la galería de Imgur."""
-    with _client(s) as c:
-        r = c.get(
+    with _use_client(s, client) as c:
+        r = _get(
+            c,
             f"https://api.imgur.com/3/gallery/t/{tag}/top/{s.imgur_window}/0",
             headers={"Authorization": f"Client-ID {s.imgur_client_id}"},
         )
-        r.raise_for_status()
     data = r.json().get("data") or {}
     items = data.get("items", []) if isinstance(data, dict) else data
     posts = []
@@ -257,17 +308,16 @@ def _tumblr_image(post: dict) -> str | None:
     return url if urlparse(url).path.lower().endswith(STATIC_EXTS) else None
 
 
-def fetch_tumblr(s: Settings, tag: str) -> list[dict]:
+def fetch_tumblr(s: Settings, tag: str, client: httpx.Client | None = None) -> list[dict]:
     """Posts recientes con una imagen de un tag; Tumblr los da del más nuevo al más viejo."""
     cutoff = time.time() - s.tumblr_max_age_days * 86400
     posts, before = [], None
-    with _client(s) as c:
+    with _use_client(s, client) as c:
         for _ in range(s.tumblr_max_pages):
             params = {"tag": tag, "api_key": s.tumblr_consumer_key}
             if before:
                 params["before"] = before
-            r = c.get("https://api.tumblr.com/v2/tagged", params=params)
-            r.raise_for_status()
+            r = _get(c, "https://api.tumblr.com/v2/tagged", params=params)
             page = r.json().get("response") or []
             for p in page:
                 url = _tumblr_image(p)
@@ -325,12 +375,13 @@ def fetch_telegram(s: Settings) -> list[dict]:
 
 def fetch_all(s: Settings) -> list[dict]:
     posts = []
-    for kind, fn, name in all_sources(s):
-        try:
-            got = fn(s, name)
-        except Exception as e:
-            log.warning("Error leyendo %s %s: %s", kind, name, e)
-            continue
-        log.info("%s %s: %d imágenes", kind, name, len(got))
-        posts += got
+    with _client(s) as c:
+        for kind, fn, name in all_sources(s):
+            try:
+                got = fn(s, name) if kind == "reddit" else fn(s, name, client=c)
+            except Exception as e:
+                log.warning("Error leyendo %s %s: %s", kind, name, e)
+                continue
+            log.info("%s %s: %d imágenes", kind, name, len(got))
+            posts += got
     return posts + fetch_telegram(s)

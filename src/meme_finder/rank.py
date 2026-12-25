@@ -9,9 +9,12 @@ from dataclasses import dataclass, field
 import numpy as np
 
 NEIGHBORS = 10
-SOURCE_PRIOR = 3.0  # votos "virtuales" neutros por fuente
+SOURCE_PRIOR = 2.0  # votos "virtuales" neutros por fuente
 AUTHOR_PRIOR = 2.0  # votos "virtuales" por cuenta, con el valor de su fuente
+FORMAT_PRIOR = 3.0  # votos "virtuales" neutros por formato
+LANG_PRIOR = 3.0  # votos "virtuales" neutros por idioma
 MAX_PER_SOURCE = 2  # por tanda
+MATURE_VOTES = 50  # a partir de aquí baja el peso de popularidad y suben formato/idioma
 
 
 @dataclass
@@ -22,9 +25,23 @@ class Item:
     topics: list[str] = field(default_factory=list)
     embedding: np.ndarray | None = None
     author: str | None = None
+    format: str | None = None
+    lang: str | None = None
     vote: int | None = None  # sólo para memes ya votados
     score: float = 0.0
     novelty: float = 0.0
+
+
+def _smoothed_pref(votes: list[Item], key_fn, prior: float) -> dict[str, float]:
+    sums: dict[str, float] = defaultdict(float)
+    counts: dict[str, int] = defaultdict(int)
+    for v in votes:
+        k = key_fn(v)
+        if not k:
+            continue
+        sums[k] += v.vote
+        counts[k] += 1
+    return {k: sums[k] / (counts[k] + prior) for k in sums}
 
 
 @dataclass
@@ -37,6 +54,8 @@ class Model:
     seen_topics: set[str]
     n_votes: int
     author_votes: dict[str, list[int]] = field(default_factory=dict)
+    format_pref: dict[str, float] = field(default_factory=dict)
+    lang_pref: dict[str, float] = field(default_factory=dict)
 
     @classmethod
     def from_votes(cls, voted: list[Item]) -> "Model":
@@ -46,18 +65,15 @@ class Model:
             w = np.array([v.vote for v in with_emb], dtype=np.float32)
         else:
             emb, w = np.zeros((0, 1), dtype=np.float32), np.zeros(0, dtype=np.float32)
-        sums: dict[str, float] = defaultdict(float)
-        counts: dict[str, int] = defaultdict(int)
-        for v in voted:
-            sums[v.source] += v.vote
-            counts[v.source] += 1
-        source_pref = {s: sums[s] / (counts[s] + SOURCE_PRIOR) for s in sums}
+        source_pref = _smoothed_pref(voted, lambda v: v.source, SOURCE_PRIOR)
+        format_pref = _smoothed_pref(voted, lambda v: v.format, FORMAT_PRIOR)
+        lang_pref = _smoothed_pref(voted, lambda v: v.lang, LANG_PRIOR)
         authors: dict[str, list[int]] = defaultdict(list)
         for v in voted:
             if v.author:
                 authors[v.author].append(v.vote)
         topics = {t for v in voted for t in v.topics}
-        return cls(emb, w, source_pref, topics, len(voted), dict(authors))
+        return cls(emb, w, source_pref, topics, len(voted), dict(authors), format_pref, lang_pref)
 
     def origin_pref(self, item: Item) -> float:
         """Preferencia (-1..2) por la cuenta; con pocos votos se acerca a la de su fuente."""
@@ -94,12 +110,22 @@ def _unit(v: np.ndarray) -> np.ndarray:
     return v / n if n else v
 
 
+def _scale(pref: float) -> float:
+    return (pref + 1) / 3  # -1..2 → 0..1
+
+
 def score(items: list[Item], model: Model, cold_start_votes: int) -> list[Item]:
     warm = model.n_votes >= cold_start_votes
+    mature = model.n_votes >= MATURE_VOTES
     for it in items:
-        src = (model.origin_pref(it) + 1) / 3  # -1..2 → 0..1
+        src = _scale(model.origin_pref(it))
         if warm:
-            it.score = 0.6 * model.affinity(it.embedding) + 0.15 * src + 0.25 * it.pop
+            fmt = _scale(model.format_pref.get(it.format, 0.0)) if it.format else 0.5
+            lng = _scale(model.lang_pref.get(it.lang, 0.0)) if it.lang else 0.5
+            if mature:
+                it.score = 0.50 * model.affinity(it.embedding) + 0.15 * src + 0.15 * fmt + 0.10 * lng + 0.10 * it.pop
+            else:
+                it.score = 0.50 * model.affinity(it.embedding) + 0.10 * src + 0.10 * fmt + 0.05 * lng + 0.25 * it.pop
         else:
             # Arranque en frío: popularidad, con un empujón leve por fuente.
             it.score = 0.85 * it.pop + 0.15 * src
@@ -141,8 +167,10 @@ def pick(
 
     explored: list[Item] = []
     if n_explore and pool:
-        # Entre los medianamente populares, los más novedosos; al azar entre los 5 primeros.
-        decent = [i for i in pool if i.pop >= 0.4] or pool
+        # Entre los medianamente populares, los más novedosos; si no alcanzan (ej. empates en 0), todo el pool.
+        decent = [i for i in pool if i.pop >= 0.4]
+        if len(decent) < min(5, len(pool)):
+            decent = pool
         decent.sort(key=lambda i: i.novelty, reverse=True)
         top = decent[:5]
         explored = rng.sample(top, min(n_explore, len(top)))

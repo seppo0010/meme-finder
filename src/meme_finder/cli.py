@@ -1,4 +1,4 @@
-"""Línea de comandos: meme-finder run | bot | sources | stats | describe."""
+"""Línea de comandos: meme-finder run | bot | sources | stats | eval | cleanup | describe."""
 
 from __future__ import annotations
 
@@ -24,6 +24,12 @@ def main() -> None:
     sub.add_parser("sources", help="muestra cuántas imágenes trae hoy cada fuente")
 
     sub.add_parser("stats", help="muestra lo aprendido")
+
+    ev = sub.add_parser("eval", help="evalúa calibración y AUC del juez y baselines")
+    ev.add_argument("--eval-file", type=Path, help="JSON de predicciones para evaluar (ej. data/eval-gusto/juez.json)")
+
+    cl = sub.add_parser("cleanup", help="borra imágenes viejas o descartadas (conserva las votadas)")
+    cl.add_argument("--dry-run", action="store_true", help="muestra qué se borraría sin tocar nada")
 
     tl = sub.add_parser("tg-login", help="inicia sesión con tu cuenta de Telegram (para leer canales)")
     tl.add_argument("--phone", help="tu teléfono con código de país, ej. +5491112345678")
@@ -89,6 +95,20 @@ def main() -> None:
         from .bot import stats_text
 
         print(stats_text(s, db.connect(s.db_path)))
+    elif args.cmd == "eval":
+        from . import eval as eval_mod
+
+        conn = db.connect(s.db_path)
+        results = eval_mod.evaluate_db(conn)
+        if args.eval_file:
+            results.insert(0, eval_mod.evaluate_file(conn, args.eval_file))
+        print(eval_mod.format_report(results))
+    elif args.cmd == "cleanup":
+        from . import pipeline
+
+        removed, freed = pipeline.cleanup(s, db.connect(s.db_path), dry_run=args.dry_run)
+        prefix = "[dry-run] " if args.dry_run else ""
+        print(f"{prefix}Limpieza: {removed} archivos ({freed / (1024 * 1024):.1f} MB)")
     elif args.cmd == "describe":
         from . import describe
 

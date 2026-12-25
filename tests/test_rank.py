@@ -52,3 +52,40 @@ def test_static_image_filter():
 
 def test_popularity_percentile():
     assert popularity([10, 1000, 100]) == [0.0, 1.0, 0.5]
+
+
+def test_popularity_ties_use_midpoint():
+    # Tres ceros empatados (índices 0, 1, 2 → medio 1 → 1/3) y un positivo (índice 3 → 1.0)
+    got = popularity([0, 0, 0, 100])
+    assert abs(got[0] - 1 / 3) < 1e-6 and got[0] == got[1] == got[2]
+    assert got[3] == 1.0
+
+
+def test_format_and_lang_preferences():
+    voted = [
+        rank.Item(i, "r/a", 0.5, format="historieta", lang="es", vote=1) for i in range(10)
+    ] + [
+        rank.Item(20 + i, "r/a", 0.5, format="solo texto", lang="sin texto", vote=-1) for i in range(10)
+    ]
+    model = rank.Model.from_votes(voted)
+    good = rank.Item(1, "r/b", 0.5, format="historieta", lang="es")
+    bad = rank.Item(2, "r/b", 0.5, format="solo texto", lang="sin texto")
+    ranked = rank.score([bad, good], model, cold_start_votes=15)
+    assert [i.id for i in ranked] == [1, 2]
+    assert model.format_pref["historieta"] > 0 > model.format_pref["solo texto"]
+    assert model.lang_pref["es"] > 0 > model.lang_pref["sin texto"]
+
+
+def test_pop_weight_decays_when_mature():
+    voted = [rank.Item(i, "r/a", 0.5, format="historieta", lang="es", vote=1) for i in range(55)]
+    model = rank.Model.from_votes(voted)
+    hi_pop = rank.Item(1, "r/b", 1.0)
+    lo_pop = rank.Item(2, "r/b", 0.0)
+    rank.score([hi_pop, lo_pop], model, cold_start_votes=15)
+    assert abs((hi_pop.score - lo_pop.score) - 0.10) < 1e-6
+
+
+def test_explore_falls_back_when_all_zero_pop():
+    items = [rank.Item(i, f"r/{i}", 0.0, [f"t{i}"], score=0.5) for i in range(6)]
+    best, explore = rank.pick(items, 3, 1, random.Random(0))
+    assert len(best) == 2 and len(explore) == 1

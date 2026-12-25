@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS memes (
     sent_at       REAL,
     tg_message_id INTEGER,
     explore       INTEGER DEFAULT 0,
-    requested     INTEGER DEFAULT 0   -- 1 si lo pediste con /mas (no cuenta para el tope diario)
+    requested     INTEGER DEFAULT 0,  -- 1 si lo pediste con /mas (no cuenta para el tope diario)
+    attempts      INTEGER DEFAULT 0,
+    last_error    TEXT
 );
 CREATE INDEX IF NOT EXISTS memes_status ON memes(status);
 CREATE INDEX IF NOT EXISTS memes_url ON memes(url);
@@ -82,7 +84,8 @@ def connect(path: Path) -> sqlite3.Connection:
         )
         conn.commit()
     for col, kind in (("summary", "TEXT"), ("format", "TEXT"), ("judge_prob", "REAL"),
-                      ("judge_reason", "TEXT"), ("model_score", "REAL")):
+                      ("judge_reason", "TEXT"), ("model_score", "REAL"),
+                      ("attempts", "INTEGER DEFAULT 0"), ("last_error", "TEXT")):
         if col not in cols:
             conn.execute(f"ALTER TABLE memes ADD COLUMN {col} {kind}")
     return conn
@@ -168,6 +171,10 @@ def voted_memes(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         """SELECT m.*, v.vote FROM votes v JOIN memes m ON m.id = v.meme_id"""
     ).fetchall()
+
+
+def voted_ids(conn: sqlite3.Connection) -> set[int]:
+    return {r[0] for r in conn.execute("SELECT meme_id FROM votes").fetchall()}
 
 
 def topics_of(row: sqlite3.Row) -> list[str]:

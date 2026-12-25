@@ -6,7 +6,7 @@ from email.utils import format_datetime
 
 import httpx
 
-from meme_finder import config, db, rank, sources
+from meme_finder import config, db, rank, sources, telegram_send
 
 NOW = datetime.now(timezone.utc)
 
@@ -80,3 +80,45 @@ def test_author_migration(tmp_path):
     got = {r["source"]: r["author"] for r in db.connect(path).execute("SELECT * FROM memes")}
     assert got == {"mastodon:#a": "@fakescrumstats@techhub.social", "mastodon:#b": None,
                    "tumblr:#a": "tumblr:uno", "tumblr:#b": "tumblr:dos"}
+
+
+def test_lemmy_author_and_rss_bad_date(monkeypatch):
+    def lemmy_handler(req):
+        return httpx.Response(200, json={"posts": [{
+            "post": {"ap_id": "https://lemmy.world/post/1", "url": "https://x/1.jpg",
+                     "url_content_type": "image/jpeg", "name": "hola", "published": NOW.isoformat()},
+            "creator": {"name": "Ana", "actor_id": "https://lemmy.ml/u/Ana"},
+            "counts": {"score": 42},
+        }]})
+
+    mock(monkeypatch, lemmy_handler)
+    posts = sources.fetch_lemmy(config.Settings(), "memes@lemmy.ml")
+    assert posts[0]["author"] == "ana@lemmy.ml"
+
+    bad_xml = (
+        "<rss><channel>"
+        "<item><title>Malo</title><link>https://c/0</link><pubDate>not-a-date</pubDate></item>"
+        f"<item><title>Ok</title><link>https://c/1</link><pubDate>{format_datetime(NOW)}</pubDate>"
+        '<description><![CDATA[<img src="https://c/1.png">]]></description></item>'
+        "</channel></rss>"
+    )
+    mock(monkeypatch, lambda req: httpx.Response(200, text=bad_xml))
+    rss_posts = sources.fetch_rss(config.Settings(rss_feeds={"c": "https://c/feed"}), "c")
+    assert [p["title"] for p in rss_posts] == ["Ok"]
+
+
+def test_caption_includes_reason_and_respects_limit():
+    row = {
+        "title": "A" * 1200,
+        "permalink": "https://example.com/1",
+        "url": "https://example.com/1.jpg",
+        "source": "mastodon:#meme",
+        "explore": 1,
+        "judge_prob": 0.72,
+        "judge_reason": "Encaja con el humor seco.",
+    }
+    cap = telegram_send.caption(row)
+    assert len(cap) <= 1024
+    assert "🎲 " in cap
+    assert "72% · Encaja con el humor seco." in cap
+    assert "mastodon:#meme" in cap

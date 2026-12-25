@@ -54,9 +54,17 @@ JUDGE_SCHEMA = {
     "type": "object",
     "properties": {
         "reason": {"type": "string", "description": "una oración"},
-        "prob": {"type": "integer", "minimum": 0, "maximum": 100, "description": "probabilidad de 👍"},
+        "prob": {"type": "integer", "minimum": 0, "maximum": 100, "description": "probabilidad de que le guste (👍 o 🤣)"},
     },
     "required": ["reason", "prob"],
+}
+DESCRIBE_AND_JUDGE_SCHEMA = {
+    **CLAUDE_SCHEMA,
+    "properties": {
+        **CLAUDE_SCHEMA["properties"],
+        **JUDGE_SCHEMA["properties"],
+    },
+    "required": [*CLAUDE_SCHEMA["required"], *JUDGE_SCHEMA["required"]],
 }
 
 PROMPT = (
@@ -93,16 +101,50 @@ def describe_claude(s: Settings, path: Path, title: str) -> dict:
     return {**_clean(d), "summary": (d.get("summary") or "").strip(), "format": d.get("format") or "otro"}
 
 
+def _format_votes(examples: list[tuple[int, str, str]]) -> str:
+    def icon(v: int) -> str:
+        if v >= 2:
+            return "🤣"
+        return "👍" if v > 0 else "👎"
+
+    return "\n".join(f"{icon(v)} [{fmt}] {summary}" for v, fmt, summary in examples)
+
+
+def _judge_instructions(examples: list[tuple[int, str, str]]) -> str:
+    votes = _format_votes(examples)
+    return (
+        f"Una persona votó estos memes (🤣 = le encantó, 👍 = le gustó, 👎 = no le gustó):\n\n{votes}\n\n"
+        "Según el gusto que muestran esos votos, estimá la probabilidad (0-100) de que le ponga 👍 o 🤣 "
+        "a este meme. Mirá si el chiste funciona y no sólo el tema. Usá toda la escala, con valores finos, "
+        "para poder ordenar memes entre sí."
+    )
+
+
 def judge(s: Settings, path: Path, title: str, examples: list[tuple[int, str, str]]) -> dict:
     """Estima si el meme te va a gustar a partir de lo votado: [(voto, formato, resumen)]."""
-    votes = "\n".join(f"{'👍' if v > 0 else '👎'} [{fmt}] {summary}" for v, fmt, summary in examples)
     d = _claude(s, path, JUDGE_SCHEMA, (
-        f"Una persona votó estos memes:\n\n{votes}\n\n"
-        f"Leé la imagen {path.resolve()} con Read (título del post: {title!r}). Según el gusto que "
-        "muestran esos votos, estimá la probabilidad de que le ponga 👍 a este meme. Mirá si el chiste "
-        "funciona y no sólo el tema. Usá toda la escala, con valores finos, para poder ordenar memes entre sí."
+        f"{_judge_instructions(examples)}\n\n"
+        f"Leé la imagen {path.resolve()} con Read (título del post: {title!r})."
     ))
     return {"prob": min(100, max(0, int(d["prob"]))) / 100, "reason": (d.get("reason") or "").strip()}
+
+
+def describe_and_judge(
+    s: Settings, path: Path, title: str, examples: list[tuple[int, str, str]]
+) -> dict:
+    """Una sola llamada a claude -p: describe, resume y estima si te va a gustar."""
+    d = _claude(s, path, DESCRIBE_AND_JUDGE_SCHEMA, (
+        f"Leé la imagen {path.resolve()} con la herramienta Read. {PROMPT}\n"
+        f"Título del post: {title!r}.\n\n"
+        f"{_judge_instructions(examples)}"
+    ))
+    return {
+        **_clean(d),
+        "summary": (d.get("summary") or "").strip(),
+        "format": d.get("format") or "otro",
+        "prob": min(100, max(0, int(d["prob"]))) / 100,
+        "reason": (d.get("reason") or "").strip(),
+    }
 
 
 def _claude(s: Settings, path: Path, schema: dict, prompt: str) -> dict:
