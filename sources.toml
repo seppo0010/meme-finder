@@ -16,12 +16,23 @@ communities = [
   "humor@eslemmy.es",
 ]
 
-# Mastodon: hashtags con imágenes, sin credenciales.
+# Mastodon: hashtags con imágenes y cuentas puntuales (usuario@instancia), sin credenciales.
 [mastodon]
 instance = "https://mastodon.social"
 hashtags = ["chiste", "humorgrafico", "momazos", "meme", "memes", "humor"]
-languages = ["es", "en"]
+accounts = ["FakeScrumStats@techhub.social"]
+languages = ["es", "en"]  # sólo para los hashtags
 max_age_days = 3
+
+# Historietas por RSS: nombre = URL del feed.
+[rss]
+max_age_days = 7
+
+[rss.feeds]
+xkcd = "https://xkcd.com/rss.xml"
+smbc = "https://www.smbc-comics.com/comic/rss"
+workchronicles = "https://workchronicles.com/feed/"
+poorlydrawnlines = "https://poorlydrawnlines.com/feed/"
 
 # Canales públicos de Telegram (fuente principal en español). Necesita TG_API_ID/TG_API_HASH
 # en .env y `meme-finder tg-login`. Buscá canales con `meme-finder tg-search memes`.

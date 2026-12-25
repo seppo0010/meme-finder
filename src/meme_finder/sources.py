@@ -1,4 +1,4 @@
-"""Fuentes de memes: Lemmy y Mastodon (APIs públicas, sin credenciales), Imgur, Tumblr y Reddit (opcionales)."""
+"""Fuentes de memes: Lemmy, Mastodon y RSS (públicas, sin credenciales), Imgur, Tumblr y Reddit (opcionales)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ import logging
 import math
 import re
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 import httpx
@@ -18,6 +20,10 @@ log = logging.getLogger(__name__)
 
 STATIC_TYPES = ("image/jpeg", "image/png", "image/webp")
 STATIC_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+# Las cuentas y los feeds elegidos a mano publican poco y (los feeds) sin puntaje: un percentil
+# no diría nada y los dejaría siempre afuera del primer filtro, que es por popularidad.
+CURATED_POP = 1.0
 
 
 def popularity(scores: list[int]) -> list[float]:
@@ -87,6 +93,54 @@ def _plain(content: str) -> str:
     return re.sub(r"[ \t]+", " ", html.unescape(text)).strip()
 
 
+def _mastodon_posts(
+    s: Settings, statuses: list[dict], source: str, host: str, languages: list[str] | None
+) -> list[dict]:
+    """Los posts recientes con imagen; `host` es la instancia de donde se leyeron."""
+    cutoff = time.time() - s.mastodon_max_age_days * 86400
+    posts = []
+    for st in statuses:
+        st = st.get("reblog") or st
+        lang = st.get("language")
+        if st.get("sensitive") or (languages and lang and lang not in languages):
+            continue
+        created = _ts(st["created_at"])
+        if created < cutoff:
+            continue
+        images = [m for m in st.get("media_attachments", []) if m.get("type") == "image"]
+        if not images:
+            continue
+        acct = (st.get("account") or {}).get("acct") or ""
+        if acct and "@" not in acct:  # las cuentas locales vienen sin instancia
+            acct = f"{acct}@{host}"
+        posts.append({
+            "source": source,
+            "author": f"@{acct}".lower() if acct else None,
+            "post_id": f"masto:{st['uri']}",
+            "url": images[0]["url"],
+            "permalink": st.get("url") or st["uri"],
+            "title": _plain(st.get("content", ""))[:300],
+            "score": int(st.get("favourites_count", 0)) + 2 * int(st.get("reblogs_count", 0)),
+            "created_utc": created,
+        })
+    return posts
+
+
+def fetch_mastodon_account(s: Settings, account: str) -> list[dict]:
+    """Posts recientes con imagen de una cuenta (`usuario@instancia`), leídos en su instancia."""
+    user, host = account.lstrip("@").split("@")
+    with _client(s) as c:
+        r = c.get(f"https://{host}/api/v1/accounts/lookup", params={"acct": user})
+        r.raise_for_status()
+        r = c.get(
+            f"https://{host}/api/v1/accounts/{r.json()['id']}/statuses",
+            params={"limit": 40, "only_media": "true", "exclude_replies": "true", "exclude_reblogs": "true"},
+        )
+        r.raise_for_status()
+    posts = _mastodon_posts(s, r.json(), f"mastodon:@{user}@{host}", host, None)
+    return [{**p, "pop": CURATED_POP} for p in posts]
+
+
 def fetch_mastodon(s: Settings, hashtag: str) -> list[dict]:
     """Posts recientes con imagen de un hashtag, en los idiomas de s.mastodon_languages."""
     with _client(s) as c:
@@ -95,29 +149,47 @@ def fetch_mastodon(s: Settings, hashtag: str) -> list[dict]:
             params={"limit": 40, "only_media": "true"},
         )
         r.raise_for_status()
-    cutoff = time.time() - s.mastodon_max_age_days * 86400
+    host = urlparse(s.mastodon_instance).netloc
+    return _with_pop(_mastodon_posts(s, r.json(), f"mastodon:#{hashtag}", host, s.mastodon_languages))
+
+
+# ---------- RSS (historietas) ----------
+
+_CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
+_IMG_TAG_RE = re.compile(r"<img\b[^>]*>")
+_ATTR_RE = re.compile(r'\b(src|title)="([^"]*)"')
+
+
+def fetch_rss(s: Settings, name: str) -> list[dict]:
+    """Entradas recientes de un feed RSS: la primera imagen estática de cada una."""
+    with _client(s) as c:
+        r = c.get(s.rss_feeds[name])
+        r.raise_for_status()
+    cutoff = time.time() - s.rss_max_age_days * 86400
     posts = []
-    for st in r.json():
-        st = st.get("reblog") or st
-        lang = st.get("language")
-        if st.get("sensitive") or (lang and lang not in s.mastodon_languages):
+    for item in ET.fromstring(r.content).iter("item"):
+        created = parsedate_to_datetime(item.findtext("pubDate")).timestamp()
+        tag = _IMG_TAG_RE.search(item.findtext(_CONTENT) or item.findtext("description") or "")
+        if created < cutoff or not tag:
             continue
-        created = _ts(st["created_at"])
-        if created < cutoff:
+        attrs = {k: html.unescape(v) for k, v in _ATTR_RE.findall(tag[0])}
+        url = attrs.get("src", "")
+        if not urlparse(url).path.lower().endswith(STATIC_EXTS):
             continue
-        images = [m for m in st.get("media_attachments", []) if m.get("type") == "image"]
-        if not images:
-            continue
+        link = (item.findtext("link") or "").strip()
+        # El title de la imagen suele ser parte del chiste (xkcd).
+        title = "\n".join(filter(None, [(item.findtext("title") or "").strip(), attrs.get("title")]))
         posts.append({
-            "source": f"mastodon:#{hashtag}",
-            "post_id": f"masto:{st['uri']}",
-            "url": images[0]["url"],
-            "permalink": st.get("url") or st["uri"],
-            "title": _plain(st.get("content", ""))[:300],
-            "score": int(st.get("favourites_count", 0)) + 2 * int(st.get("reblogs_count", 0)),
+            "source": f"rss:{name}",
+            "post_id": f"rss:{name}:{item.findtext('guid') or link}",
+            "url": url,
+            "permalink": link,
+            "title": title[:300],
+            "score": 0,
             "created_utc": created,
+            "pop": CURATED_POP,
         })
-    return _with_pop(posts)
+    return posts[: s.posts_per_source]
 
 
 # ---------- Imgur (necesita Client-ID de una app) ----------
@@ -204,6 +276,7 @@ def fetch_tumblr(s: Settings, tag: str) -> list[dict]:
                 text = _plain(p.get("body") or p.get("caption") or "")
                 posts.append({
                     "source": f"tumblr:#{tag}",
+                    "author": f"tumblr:{p['blog_name']}".lower() if p.get("blog_name") else None,
                     "post_id": f"tumblr:{p['id_string']}",
                     "url": url,
                     "permalink": p["post_url"],
@@ -226,7 +299,10 @@ def fetch_reddit(s: Settings, subreddit: str) -> list[dict]:
 
 
 def all_sources(s: Settings) -> list[tuple[str, callable, str]]:
-    out = [("lemmy", fetch_lemmy, c) for c in s.lemmy_communities]
+    # Lo elegido a mano va primero: si un post también sale por un hashtag, queda con su cuenta.
+    out = [("mastodon", fetch_mastodon_account, a) for a in s.mastodon_accounts]
+    out += [("rss", fetch_rss, f) for f in s.rss_feeds]
+    out += [("lemmy", fetch_lemmy, c) for c in s.lemmy_communities]
     out += [("mastodon", fetch_mastodon, h) for h in s.mastodon_hashtags]
     if s.imgur_client_id:
         out += [("imgur", fetch_imgur, t) for t in s.imgur_tags]

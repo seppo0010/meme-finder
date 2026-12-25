@@ -36,6 +36,7 @@ def _item(row) -> rank.Item:
     return rank.Item(
         id=row["id"],
         source=row["source"],
+        author=row["author"],
         pop=row["pop"] or 0.0,
         topics=db.topics_of(row),
         embedding=db.from_blob(row["embedding"]),

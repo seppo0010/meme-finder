@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from datetime import datetime
@@ -14,6 +15,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS memes (
     id            INTEGER PRIMARY KEY,
     source        TEXT NOT NULL,
+    author        TEXT,           -- cuenta que lo publicó: @usuario@instancia o tumblr:blog
     post_id       TEXT NOT NULL UNIQUE,
     url           TEXT NOT NULL,
     permalink     TEXT,
@@ -66,7 +68,27 @@ def connect(path: Path) -> sqlite3.Connection:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(memes)")}
     if "requested" not in cols:  # bases creadas antes de esta columna
         conn.execute("ALTER TABLE memes ADD COLUMN requested INTEGER DEFAULT 0")
+    if "author" not in cols:
+        conn.execute("ALTER TABLE memes ADD COLUMN author TEXT")
+        rows = conn.execute("SELECT id, source, permalink FROM memes").fetchall()
+        conn.executemany(
+            "UPDATE memes SET author = ? WHERE id = ?",
+            [(a, r["id"]) for r in rows if (a := author_from_permalink(r["source"], r["permalink"]))],
+        )
+        conn.commit()
     return conn
+
+
+def author_from_permalink(source: str, link: str | None) -> str | None:
+    """La cuenta según el link, para memes guardados antes de que existiera la columna author."""
+    link = link or ""
+    if source.startswith("mastodon:"):
+        m = re.match(r"https://([^/]+)/@([^/@]+)/\d+$", link)
+        return f"@{m[2]}@{m[1]}".lower() if m else None
+    if source.startswith("tumblr:"):
+        m = re.match(r"https://(?:www\.tumblr\.com/blog/view/([^/]+)|([^/.]+)\.tumblr\.com)/", link)
+        return f"tumblr:{m[1] or m[2]}".lower() if m else None
+    return None
 
 
 def to_blob(vec: np.ndarray | list[float] | None) -> bytes | None:
@@ -92,11 +114,11 @@ def insert_post(conn: sqlite3.Connection, post: dict) -> int | None:
     if known(conn, post["post_id"], post["url"]):
         return None
     cur = conn.execute(
-        """INSERT INTO memes (source, post_id, url, permalink, title, score,
+        """INSERT INTO memes (source, author, post_id, url, permalink, title, score,
                               created_utc, fetched_at, pop, local_path)
-           VALUES (:source, :post_id, :url, :permalink, :title, :score,
+           VALUES (:source, :author, :post_id, :url, :permalink, :title, :score,
                    :created_utc, :fetched_at, :pop, :local_path)""",
-        {"local_path": None, **post, "fetched_at": time.time()},
+        {"local_path": None, "author": None, **post, "fetched_at": time.time()},
     )
     return cur.lastrowid
 

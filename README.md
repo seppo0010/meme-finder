@@ -1,6 +1,6 @@
 # meme-finder
 
-Busca memes nuevos en Lemmy, Mastodon, Imgur, Tumblr y canales de Telegram (en español e inglés), te los manda por Telegram en cuatro tandas de 4 por día y aprende de tus votos (👎 👍 🤣) para mandarte más de los que te gustan.
+Busca memes nuevos en Lemmy, Mastodon, historietas por RSS, Imgur, Tumblr y canales de Telegram (en español e inglés), te los manda por Telegram en cuatro tandas de 4 por día y aprende de tus votos (👎 👍 🤣) para mandarte más de los que te gustan.
 
 ## Cómo funciona
 
@@ -8,14 +8,15 @@ Cada tanda (`meme-finder run`):
 
 1. Lee las fuentes de `sources.toml`, sólo imágenes estáticas y sin NSFW:
    - Lemmy: el top del día de cada comunidad, por la API pública.
-   - Mastodon: posts recientes de hashtags, por la API pública.
+   - Mastodon: posts recientes de hashtags y de cuentas puntuales, por la API pública.
+   - RSS: historietas de la última semana.
    - Imgur: el top del día de tags de la galería, si hay `IMGUR_CLIENT_ID` en `.env` (sin animados ni álbumes de varias imágenes).
    - Tumblr: posts recientes de tags, si hay `TUMBLR_OAUTH_CONSUMER_KEY` en `.env` (sólo los de una imagen estática).
    - Telegram: canales públicos, leídos con tu cuenta. Es la fuente principal en español.
    - Reddit: sólo si hay credenciales en `.env`. Hoy Reddit no deja crear apps.
 2. Descarga los mejores candidatos y descarta reposts por hash perceptual.
 3. `gemma3:4b` (ollama) describe cada imagen: texto, chiste, idioma, temas, tipo de humor, plantilla. Con eso se calcula un embedding (`nomic-embed-text`).
-4. Rankea con lo que votaste: vecinos parecidos que te gustaron, preferencia por fuente y popularidad. Con menos de 15 votos usa sólo la popularidad.
+4. Rankea con lo que votaste: vecinos parecidos que te gustaron, preferencia por cuenta y por fuente, y popularidad. Con menos de 15 votos usa sólo la popularidad.
 5. Los 7 mejores (uno elegido para explorar) pasan por `claude -p`, que los describe mejor.
 6. Manda 4 por Telegram: 3 por puntaje y 1 de exploración (🎲) con temas que todavía no votaste. Las tandas automáticas no pasan de 16 por día; con `/mas` (o `/mas 3`) pedís más cuando quieras, sin tope.
 

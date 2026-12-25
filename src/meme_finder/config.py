@@ -32,8 +32,11 @@ class Settings:
     lemmy_communities: list[str] = field(default_factory=list)
     mastodon_instance: str = "https://mastodon.social"
     mastodon_hashtags: list[str] = field(default_factory=list)
+    mastodon_accounts: list[str] = field(default_factory=list)  # usuario@instancia
     mastodon_languages: list[str] = field(default_factory=lambda: ["es", "en"])
     mastodon_max_age_days: float = 3.0
+    rss_feeds: dict[str, str] = field(default_factory=dict)  # nombre → URL
+    rss_max_age_days: float = 7.0
     telegram_channels: list[str] = field(default_factory=list)
     telegram_max_age_days: float = 2.0
     imgur_tags: list[str] = field(default_factory=list)  # sólo si hay IMGUR_CLIENT_ID
@@ -97,7 +100,7 @@ def load(root: Path | None = None) -> Settings:
         data = tomllib.loads(toml_path.read_text())
         for key, value in data.get("general", {}).items():
             _set(s, key, value)
-        for prefix in ("lemmy", "mastodon", "telegram", "imgur", "tumblr"):
+        for prefix in ("lemmy", "mastodon", "rss", "telegram", "imgur", "tumblr"):
             for key, value in data.get(prefix, {}).items():
                 _set(s, f"{prefix}_{key}", value)
         for key, value in data.get("reddit", {}).items():

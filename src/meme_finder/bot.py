@@ -117,10 +117,13 @@ def stats_text(s: Settings, conn) -> str:
     counts = defaultdict(int)
     by_topic: dict[str, list[int]] = defaultdict(list)
     by_source: dict[str, list[int]] = defaultdict(list)
+    by_author: dict[str, list[int]] = defaultdict(list)
     by_lang: dict[str, list[int]] = defaultdict(list)
     for r in voted:
         counts[r["vote"]] += 1
         by_source[r["source"]].append(r["vote"])
+        if r["author"]:
+            by_author[r["author"]].append(r["vote"])
         by_lang[r["lang"] or "?"].append(r["vote"])
         for t in db.topics_of(r):
             by_topic[t].append(r["vote"])
@@ -140,6 +143,7 @@ def stats_text(s: Settings, conn) -> str:
         "Temas que más te gustan:", top(by_topic, 6, True),
         "Temas que menos:", top(by_topic, 4, False),
         "Fuentes:", top(by_source, 12, True, 1),
+        "Cuentas:", top(by_author, 6, True),
         "Idioma:", top(by_lang, 4, True, 1),
     ]
     return "\n".join(lines)

@@ -10,6 +10,7 @@ import numpy as np
 
 NEIGHBORS = 10
 SOURCE_PRIOR = 3.0  # votos "virtuales" neutros por fuente
+AUTHOR_PRIOR = 2.0  # votos "virtuales" por cuenta, con el valor de su fuente
 MAX_PER_SOURCE = 2  # por tanda
 
 
@@ -20,6 +21,7 @@ class Item:
     pop: float
     topics: list[str] = field(default_factory=list)
     embedding: np.ndarray | None = None
+    author: str | None = None
     vote: int | None = None  # sólo para memes ya votados
     score: float = 0.0
     novelty: float = 0.0
@@ -34,6 +36,7 @@ class Model:
     source_pref: dict[str, float]
     seen_topics: set[str]
     n_votes: int
+    author_votes: dict[str, list[int]] = field(default_factory=dict)
 
     @classmethod
     def from_votes(cls, voted: list[Item]) -> "Model":
@@ -49,8 +52,18 @@ class Model:
             sums[v.source] += v.vote
             counts[v.source] += 1
         source_pref = {s: sums[s] / (counts[s] + SOURCE_PRIOR) for s in sums}
+        authors: dict[str, list[int]] = defaultdict(list)
+        for v in voted:
+            if v.author:
+                authors[v.author].append(v.vote)
         topics = {t for v in voted for t in v.topics}
-        return cls(emb, w, source_pref, topics, len(voted))
+        return cls(emb, w, source_pref, topics, len(voted), dict(authors))
+
+    def origin_pref(self, item: Item) -> float:
+        """Preferencia (-1..2) por la cuenta; con pocos votos se acerca a la de su fuente."""
+        src = self.source_pref.get(item.source, 0.0)
+        votes = self.author_votes.get(item.author, []) if item.author else []
+        return (sum(votes) + AUTHOR_PRIOR * src) / (len(votes) + AUTHOR_PRIOR)
 
     def affinity(self, emb: np.ndarray | None) -> float:
         """Promedio de votos de los vecinos más parecidos, escalado a 0..1."""
@@ -84,7 +97,7 @@ def _unit(v: np.ndarray) -> np.ndarray:
 def score(items: list[Item], model: Model, cold_start_votes: int) -> list[Item]:
     warm = model.n_votes >= cold_start_votes
     for it in items:
-        src = (model.source_pref.get(it.source, 0.0) + 1) / 3  # -1..2 → 0..1
+        src = (model.origin_pref(it) + 1) / 3  # -1..2 → 0..1
         if warm:
             it.score = 0.6 * model.affinity(it.embedding) + 0.15 * src + 0.25 * it.pop
         else:
